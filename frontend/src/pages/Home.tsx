@@ -45,7 +45,7 @@ export default function Home() {
 
   const name = (() => {
     const email = (getUser() as { email?: string } | null)?.email ?? ""
-    const first = email.split("@")[0]?.split(/[._-]/)[0] ?? ""
+    const first = (email.split("@")[0]?.split(/[._-]/)[0] ?? "").replace(/[0-9]+/g, "")
     return first ? first.charAt(0).toUpperCase() + first.slice(1) : ""
   })()
 
