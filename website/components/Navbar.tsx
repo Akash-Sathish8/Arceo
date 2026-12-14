@@ -12,6 +12,7 @@ import { APP_URL } from "@/lib/site";
    one hairline underneath. */
 
 const LINKS = [
+  { href: "/how-it-works", label: "How it works" },
   { href: "/prompts", label: "Prompts" },
   { href: "/security", label: "Security" },
 ] as const;

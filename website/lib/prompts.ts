@@ -82,6 +82,12 @@ export async function fetchSimilar(id: string, k = 6): Promise<SimilarPrompt[]> 
 }
 
 /** The most-used public prompts, for the landing page. Empty on any failure. */
+/** The public library list, as the API returns it (newest first, up to 60). */
+export async function fetchLibrary(): Promise<PromptListRow[]> {
+  const r = await get<{ prompts?: PromptListRow[] }>("/api/public/prompts");
+  return Array.isArray(r?.prompts) ? r.prompts : [];
+}
+
 export async function fetchPopular(n = 6): Promise<PromptListRow[]> {
   const r = await get<{ prompts?: PromptListRow[] }>("/api/public/prompts");
   const rows = Array.isArray(r?.prompts) ? r.prompts : [];
