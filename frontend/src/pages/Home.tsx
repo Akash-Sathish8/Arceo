@@ -93,12 +93,9 @@ export default function Home() {
 
   return (
     <div style={{ padding: "34px 40px 64px" }} className="home">
-      <h1 style={{ fontSize: "var(--fs-page)", fontWeight: 600, color: "var(--ink-900)", lineHeight: 1.2, margin: 0 }}>
+      <h1 style={{ fontSize: "var(--fs-page)", fontWeight: 600, color: "var(--ink-900)", lineHeight: 1.2, margin: "0 0 24px" }}>
         {name ? `Hi ${name}` : "Welcome"}
       </h1>
-      <p style={{ fontSize: "var(--fs-small)", color: "var(--ink-500)", marginTop: 5, marginBottom: 28, maxWidth: 560, lineHeight: 1.5 }}>
-        Arceo does three things for the AI your team uses. Pick one.
-      </p>
 
       <div className="home-grid">
         {cards.map((c) => (
