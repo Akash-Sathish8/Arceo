@@ -1,14 +1,10 @@
 import type { Metadata } from "next";
-import Link from "next/link";
 import Navbar from "@/components/Navbar";
 import Footer from "@/components/Footer";
 import Explainer from "@/components/explainer/Explainer";
 import { BudgetScene, EstimateScene, LiveScene, SandboxScene, SpikeScene } from "@/components/cost/scenes";
-import { Button } from "@/components/ui/button";
 
-/* What Arceo does about AI spend. Sources are listed in components/cost/scenes.tsx;
-   the CFO PDF and CSV exports are on the Spend page (frontend CostPortfolio.tsx),
-   and library prompts show a per-model cost each time (/api/public/prompts/score). */
+/* What Arceo does about AI spend. Sources are listed in components/cost/scenes.tsx. */
 
 export const metadata: Metadata = {
   title: "Cost",
@@ -69,38 +65,6 @@ export default function CostPage() {
           <Explainer steps={STEPS} label="How Arceo forecasts and controls agent spend, in five steps" />
         </section>
 
-        <section aria-labelledby="also" className="border-t bg-white">
-          <div className="container-site grid gap-8 py-14 sm:py-16 lg:grid-cols-[minmax(0,4fr)_minmax(0,7fr)] lg:gap-14">
-            <h2 id="also" className="text-[22px] font-semibold tracking-[-0.02em] text-ink">Also worth knowing</h2>
-            <dl className="divide-y border-y">
-              <div className="grid gap-1 py-4 sm:grid-cols-[180px_minmax(0,1fr)] sm:gap-6">
-                <dt className="text-[14px] font-semibold text-ink">For finance</dt>
-                <dd className="text-[15px] leading-relaxed text-ink-2">
-                  Export any forecast as a PDF written for your CFO, or as a CSV for your own spreadsheets.
-                </dd>
-              </div>
-              <div className="grid gap-1 py-4 sm:grid-cols-[180px_minmax(0,1fr)] sm:gap-6">
-                <dt className="text-[14px] font-semibold text-ink">Prompts</dt>
-                <dd className="text-[15px] leading-relaxed text-ink-2">
-                  Every prompt in the{" "}
-                  <Link href="/prompts" className="text-ink underline decoration-ink-4 underline-offset-4 hover:decoration-ink">
-                    library
-                  </Link>{" "}
-                  shows what it costs each time on different AI models.
-                </dd>
-              </div>
-            </dl>
-          </div>
-        </section>
-
-        <section className="container-site flex flex-col gap-5 py-14 sm:flex-row sm:items-center sm:justify-between sm:py-16">
-          <p className="max-w-[560px] text-[18px] leading-relaxed text-ink">
-            We can forecast one of your own agents on a call.
-          </p>
-          <Button asChild className="h-11 w-fit px-5 text-[15px]">
-            <Link href="/book-demo">Book a demo</Link>
-          </Button>
-        </section>
       </main>
       <Footer />
     </>
