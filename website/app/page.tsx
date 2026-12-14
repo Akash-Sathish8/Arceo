@@ -17,14 +17,10 @@ export default function Home() {
       <Navbar />
       <main id="main">
         <section className="container-site pt-14 pb-16 sm:pt-20 sm:pb-24">
-          <h1 className="text-[44px] font-semibold leading-[1.02] tracking-[-0.04em] text-ink sm:text-[64px] lg:text-[84px]">
-            Safe, fast AI for every team.
+          <h1 className="text-balance text-[38px] min-[360px]:text-[44px] font-semibold leading-[1.02] tracking-[-0.04em] text-ink sm:text-[64px] lg:text-[84px]">
+            Risk-free agent implementation.
           </h1>
           <div className="mt-6 flex flex-col gap-8 lg:mt-8 lg:flex-row lg:items-end lg:justify-between">
-            <p className="max-w-[600px] text-[17px] leading-relaxed text-ink-2 sm:text-[19px]">
-              Arceo warns you before a prompt or an AI agent does something risky. It gives every team prompts that
-              already work, and shows what each one costs.
-            </p>
             <div className="flex shrink-0 flex-wrap gap-3">
               <Button asChild className="h-11 px-5 text-[15px]">
                 <Link href="/book-demo">Book a demo</Link>

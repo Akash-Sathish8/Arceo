@@ -43,10 +43,7 @@ export default function OpengraphImage() {
         {/* Headline */}
         <div style={{ display: "flex", flexDirection: "column", gap: 20 }}>
           <div style={{ display: "flex", fontSize: 76, fontWeight: 700, color: "#09090B", lineHeight: 1.04, letterSpacing: "-3px", maxWidth: 900 }}>
-            Safe, fast AI for every team.
-          </div>
-          <div style={{ display: "flex", fontSize: 30, color: "#52525B", lineHeight: 1.4, maxWidth: 900 }}>
-            Warnings before a prompt or agent does something risky, prompts that already work, and what each one costs.
+            Risk-free agent implementation.
           </div>
         </div>
 
