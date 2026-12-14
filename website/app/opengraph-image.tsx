@@ -42,8 +42,9 @@ export default function OpengraphImage() {
 
         {/* Headline */}
         <div style={{ display: "flex", flexDirection: "column", gap: 20 }}>
-          <div style={{ display: "flex", fontSize: 76, fontWeight: 700, color: "#09090B", lineHeight: 1.04, letterSpacing: "-3px", maxWidth: 900 }}>
-            Risk-free agent implementation.
+          <div style={{ display: "flex", flexDirection: "column", fontSize: 76, fontWeight: 700, color: "#09090B", lineHeight: 1.04, letterSpacing: "-3px", maxWidth: 900 }}>
+            <div style={{ display: "flex" }}>Safety. Efficiency. Cost.</div>
+            <div style={{ display: "flex", color: "#A1A1AA" }}>For every agent.</div>
           </div>
         </div>
 

@@ -18,7 +18,7 @@ export default function Home() {
       <main id="main">
         <section className="container-site pt-14 pb-16 sm:pt-20 sm:pb-24">
           <h1 className="text-balance text-[38px] min-[360px]:text-[44px] font-semibold leading-[1.02] tracking-[-0.04em] text-ink sm:text-[64px] lg:text-[84px]">
-            Risk-free agent implementation.
+            Safety. Efficiency. Cost. <span className="text-ink-4">For every agent.</span>
           </h1>
           <div className="mt-6 flex flex-col gap-8 lg:mt-8 lg:flex-row lg:items-end lg:justify-between">
             <div className="flex shrink-0 flex-wrap gap-3">
