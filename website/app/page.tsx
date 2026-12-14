@@ -48,14 +48,9 @@ export default function Home() {
                 Works with {WORKS_WITH.slice(0, -1).join(", ")} and {WORKS_WITH.at(-1)}.
               </p>
             </div>
-            <div className="flex flex-wrap gap-3">
-              <Button asChild variant="outline" className="h-11 w-fit bg-white px-5 text-[15px]">
-                <Link href="/how-it-works">See how it works</Link>
-              </Button>
-              <Button asChild className="h-11 w-fit px-5 text-[15px]">
-                <Link href="/book-demo">Book a demo</Link>
-              </Button>
-            </div>
+            <Button asChild className="h-11 w-fit px-5 text-[15px]">
+              <Link href="/book-demo">Book a demo</Link>
+            </Button>
           </div>
         </section>
       </main>
