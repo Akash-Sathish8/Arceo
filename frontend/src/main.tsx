@@ -9,6 +9,7 @@ import { ToastContainer } from '@/components/shared/Toast'
 import { isLoggedIn } from '@/lib/api'
 import Login from '@/pages/Login'
 import HomeRoute, { LoginGate } from '@/pages/HomeRoute'
+import Authority from '@/pages/Authority'
 import PromptsAuth from '@/pages/PromptsAuth'
 import AgentDetail from '@/pages/AgentDetail'
 import History from '@/pages/History'
@@ -66,6 +67,7 @@ createRoot(document.getElementById('root')!).render(
                 </ProtectedRoute>
               }
             />
+            <Route path="/agents" element={<ProtectedRoute><Authority /></ProtectedRoute>} />
             <Route
               path="/agent/:agentId"
               element={

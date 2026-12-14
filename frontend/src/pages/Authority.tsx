@@ -613,8 +613,8 @@ export default function Authority() {
   return (
     <div style={{ padding: '34px 40px 64px', fontFamily: 'var(--font-sans)' }}>
       <PageHeader
-        title="Agents"
-        description="Every action your AI agents can take, scored and governed before they reach production."
+        title="Your AI tools"
+        description="Every AI tool your team uses, what it is allowed to do, and which actions need a person to say yes first."
         actions={
           <button
             type="button"

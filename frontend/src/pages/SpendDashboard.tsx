@@ -325,9 +325,9 @@ export default function SpendDashboard() {
       {/* ── Header ── */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
-          <h1 className="font-page-title text-page-title text-neutral-primary m-0">Organization Spend Overview</h1>
+          <h1 className="font-page-title text-page-title text-neutral-primary m-0">Spending</h1>
           <p className="font-meta text-meta text-neutral-secondary m-0 mt-1">
-            Consolidated financial telemetry for all deployed autonomous systems.
+            What your AI tools are expected to cost this month, and where the money goes.
           </p>
         </div>
         <div className="flex items-center gap-3">
@@ -363,14 +363,14 @@ export default function SpendDashboard() {
       ) : agents.length === 0 ? (
         <div className="bg-white p-10 rounded-xl border border-neutral-border text-center">
           <p className="font-body text-body text-neutral-secondary m-0">
-            No agents connected yet. <Link to="/" style={{ color: "var(--text-link)" }}>Connect one</Link> to start forecasting.
+            No agents connected yet. <Link to="/agents" style={{ color: "var(--text-link)" }}>Connect one</Link> to start forecasting.
           </p>
         </div>
       ) : (
       <>
       {/* ── Hero metrics ── */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        <KpiCard label="Total fleet spend" Icon={Banknote}>
+        <KpiCard label="Expected this month" Icon={Banknote}>
           <div className="font-monospace-data text-display text-neutral-primary">
             {formatMoney(totalSpend)}<span className="text-neutral-secondary text-body font-normal"> /mo</span>
           </div>
@@ -395,7 +395,7 @@ export default function SpendDashboard() {
           </div>
         </KpiCard>
 
-        <KpiCard label="Projected annual run rate" Icon={TrendingUp}>
+        <KpiCard label="Expected this year" Icon={TrendingUp}>
           <div className="font-monospace-data text-display text-neutral-primary">{formatMoney(annualRunRate)}</div>
           <div className="flex items-center gap-1.5 mt-1">
             <span className="font-monospace-label text-xs" style={{ color: "var(--aqua-deep)" }}>
@@ -404,7 +404,7 @@ export default function SpendDashboard() {
           </div>
         </KpiCard>
 
-        <KpiCard label="Active agents" Icon={Bot}>
+        <KpiCard label="AI tools" Icon={Bot}>
           <div className="font-monospace-data text-display text-neutral-primary">
             {withForecast.length} <span className="text-neutral-secondary text-body font-normal">
               {pluralize(withForecast.length, "agent")}
@@ -417,7 +417,7 @@ export default function SpendDashboard() {
           </div>
         </KpiCard>
 
-        <KpiCard label="Forecast confidence" Icon={ShieldCheck} iconColor="var(--aqua-deep)">
+        <KpiCard label="How sure we are" Icon={ShieldCheck} iconColor="var(--aqua-deep)">
           <div className="flex items-center justify-between gap-3">
             <div>
               <div className="font-card-title text-card-title text-neutral-primary">{confidenceLabel}</div>
@@ -474,8 +474,8 @@ export default function SpendDashboard() {
       <div className="bg-white p-6 rounded-xl flex flex-col gap-4">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
           <div>
-            <span className="font-eyebrow text-eyebrow text-neutral-secondary uppercase">Historical trajectory</span>
-            <h2 className="font-card-title text-card-title text-neutral-primary m-0">Fleet spend trend</h2>
+            <span className="font-eyebrow text-eyebrow text-neutral-secondary uppercase">So far</span>
+            <h2 className="font-card-title text-card-title text-neutral-primary m-0">Spending over time</h2>
           </div>
           <div className="flex items-center gap-4">
             <span className="flex items-center gap-2">
@@ -490,8 +490,8 @@ export default function SpendDashboard() {
       {/* ── Allocation + model split ── */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
         <BreakdownCard
-          eyebrow="Allocation"
-          title="Spend by agent"
+          eyebrow="By tool"
+          title="Spend by AI tool"
           total={formatMoney(totalSpend) + " /mo"}
           rows={sortedFleet.slice(0, 5).map((r, i) => ({
             label: r.name,
@@ -504,7 +504,7 @@ export default function SpendDashboard() {
           linkTo="/"
         />
         <BreakdownCard
-          eyebrow="Model breakdown"
+          eyebrow="By AI model"
           title="Spend by AI model"
           total={`${byModel.length} ${byModel.length === 1 ? "endpoint" : "endpoints"}`}
           rows={byModel.slice(0, 5).map((m) => ({
@@ -524,7 +524,7 @@ export default function SpendDashboard() {
         <div className="p-6 border-b border-neutral-border flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div>
             <span className="font-eyebrow text-eyebrow text-neutral-secondary uppercase">Granular telemetry</span>
-            <h2 className="font-card-title text-card-title text-neutral-primary m-0">Top costly tool actions across fleet</h2>
+            <h2 className="font-card-title text-card-title text-neutral-primary m-0">What costs the most</h2>
           </div>
           <div className="flex items-center gap-2">
             <span className="font-meta text-meta text-neutral-secondary">Sort by:</span>

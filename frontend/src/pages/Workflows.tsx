@@ -1217,7 +1217,7 @@ export default function Workflows() {
             agent's work lets another cause harm, before anything runs for real.
           </p>
           <Link
-            to="/?connect=true"
+            to="/agents?connect=true"
             style={{
               background: "var(--color-cta)",
               color: "var(--text-inverse)",

@@ -138,8 +138,8 @@ export default function PromptLibrary() {
   return (
     <div style={{ padding: PAGE_PAD }}>
       <PageHeader
-        title="Prompts"
-        description="Ready-to-use prompts. Pick one, fill in the blanks, and send it to your coding agent or AI app in one click."
+        title="Prompt library"
+        description="Ready-made prompts for everyday work. Pick one, fill in the blanks, and send it to ChatGPT, Claude or any AI app in one click."
         actions={(
           <>
             <Button variant="secondary" icon={<Plug size={14} />} onClick={() => navigate("/prompts/connect")}>Connect your agent</Button>

@@ -321,7 +321,7 @@ function CostPortfolioEmpty({ agentId, displayName }: { agentId: string | undefi
   return (
     <div className="min-h-screen p-8" style={{ background: "var(--bg-page)" }}>
       <div className="text-xs text-gray-400 mb-2">
-        <Link to="/" className="hover:underline" style={{ color: "var(--text-link)" }}>Agents</Link> · <Link to={`/agent/${agentId}`} className="hover:underline" style={{ color: "var(--text-link)" }}>{displayName}</Link> · Cost portfolio
+        <Link to="/agents" className="hover:underline" style={{ color: "var(--text-link)" }}>Agents</Link> · <Link to={`/agent/${agentId}`} className="hover:underline" style={{ color: "var(--text-link)" }}>{displayName}</Link> · Cost portfolio
       </div>
       <h1 className="text-2xl font-bold tracking-tight">Cost portfolio · {displayName}</h1>
       <div className="panel-card mt-8 text-center" style={{ padding: 48 }}>
@@ -346,7 +346,7 @@ function CostPortfolioLoading({ agentId, displayName }: { agentId: string | unde
   return (
     <div className="min-h-screen p-8" style={{ background: "var(--bg-page)" }}>
       <div className="text-xs text-gray-400 mb-2">
-        <Link to="/" className="hover:underline" style={{ color: "var(--text-link)" }}>Agents</Link> · <Link to={`/agent/${agentId}`} className="hover:underline" style={{ color: "var(--text-link)" }}>{displayName}</Link> · Cost portfolio
+        <Link to="/agents" className="hover:underline" style={{ color: "var(--text-link)" }}>Agents</Link> · <Link to={`/agent/${agentId}`} className="hover:underline" style={{ color: "var(--text-link)" }}>{displayName}</Link> · Cost portfolio
       </div>
       <h1 className="text-2xl font-bold tracking-tight">Cost portfolio · {displayName}</h1>
       <p className="text-sm text-gray-500 mt-3">Loading forecast…</p>
@@ -718,7 +718,7 @@ function CostPortfolioContent({
   return (
     <div className="min-h-screen p-8" style={{ background: "var(--bg-page)" }}>
       <div className="text-xs text-gray-400 mb-2">
-        <Link to="/" className="hover:underline" style={{ color: "var(--text-link)" }}>Agents</Link> · <Link to={`/agent/${agentId}`} className="hover:underline" style={{ color: "var(--text-link)" }}>{displayName}</Link> · Cost portfolio
+        <Link to="/agents" className="hover:underline" style={{ color: "var(--text-link)" }}>Agents</Link> · <Link to={`/agent/${agentId}`} className="hover:underline" style={{ color: "var(--text-link)" }}>{displayName}</Link> · Cost portfolio
       </div>
       <h1 className="text-2xl font-bold tracking-tight">
         Cost portfolio · {displayName}

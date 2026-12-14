@@ -284,9 +284,9 @@ export default function Approvals() {
       {/* Page header */}
       <div className="flex items-start justify-between mb-8">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight text-gray-900">Approvals</h1>
+          <h1 className="text-2xl font-bold tracking-tight text-gray-900">Waiting for your OK</h1>
           <p className="mt-2 text-sm text-gray-500">
-            Actions held for a human decision before they run.
+            Your AI tried to do these. Nothing happens until you say yes or no.
           </p>
         </div>
         {approvals.length > 0 && (
@@ -318,7 +318,7 @@ export default function Approvals() {
             "require approval" policy, it pauses until you decide.
           </p>
           <Link
-            to="/"
+            to="/agents"
             style={{ marginTop: 16, fontSize: 13, color: "var(--text-link)", fontWeight: 500, textDecoration: "none" }}
           >
             Set up a policy on an agent
