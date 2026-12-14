@@ -23,7 +23,6 @@ import ErrorState from '@/components/shared/ErrorState'
 import { pluralize } from '@/lib/strings'
 import { formatMoney } from '@/lib/format'
 import FleetStrip from '@/components/agents/FleetStrip'
-import SpendTrendCard from '@/components/agents/SpendTrendCard'
 import AgentDrawer from '@/components/agents/AgentDrawer'
 
 // ─── Local interfaces ─────────────────────────────────────────────────────────
@@ -628,8 +627,6 @@ export default function Authority() {
           </button>
         }
       />
-
-      <SpendTrendCard />
 
       <div style={{ display: 'flex', gap: 26, borderBottom: '1px solid var(--line)', margin: '24px 0 26px' }}>
         {(agents.length === 0

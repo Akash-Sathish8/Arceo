@@ -25,7 +25,6 @@ import { fetchBatchSpendForecasts } from "@/lib/spendApi"
 import InvoiceReconciliationPanel from "@/components/InvoiceReconciliation"
 import { pluralize } from "@/lib/strings"
 import { formatMoney } from "@/lib/format"
-import SpendTrendCard from "@/components/agents/SpendTrendCard"
 import { currentOrgName } from "@/lib/orgName"
 import { type FleetReportData } from "@/components/FleetCFOReport"
 
@@ -469,23 +468,6 @@ export default function SpendDashboard() {
           </Link>
         </div>
       )}
-
-      {/* ── Fleet spend trend ── */}
-      <div className="bg-white p-6 rounded-xl flex flex-col gap-4">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-          <div>
-            <span className="font-eyebrow text-eyebrow text-neutral-secondary uppercase">So far</span>
-            <h2 className="font-card-title text-card-title text-neutral-primary m-0">Spending over time</h2>
-          </div>
-          <div className="flex items-center gap-4">
-            <span className="flex items-center gap-2">
-              <span className="w-3 h-3 rounded-sm" style={{ background: "var(--accent)" }} />
-              <span className="font-meta text-meta text-neutral-secondary">Actual spend</span>
-            </span>
-          </div>
-        </div>
-        <SpendTrendCard compact />
-      </div>
 
       {/* ── Allocation + model split ── */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
