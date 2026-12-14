@@ -3,7 +3,7 @@ export const SITE_URL = process.env.NEXT_PUBLIC_SITE_URL ?? "https://arceoai.app
 
 export const SITE_NAME = "Arceo";
 
-export const SITE_TAGLINE = "Safe, fast AI for every team";
+export const SITE_TAGLINE = "Risk-free agent implementation";
 
 export const SITE_DESCRIPTION =
   "Arceo warns you before a prompt or an AI agent does something risky. It gives every team prompts that already work, and shows what each one costs.";
