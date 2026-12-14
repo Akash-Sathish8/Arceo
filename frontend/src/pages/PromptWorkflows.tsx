@@ -31,7 +31,7 @@ export default function PromptWorkflows() {
   return (
     <div style={{ padding: PAGE_PAD }}>
       <PageHeader
-        title="Prompt workflows"
+        title="Multi-step prompts"
         description="Link prompts into steps, like sum up an email and then draft a reply. See what the whole thing costs each time."
         actions={<Button icon={<Plus size={14} />} onClick={() => navigate("/prompt-workflows/new")}>New workflow</Button>}
       />

@@ -161,7 +161,7 @@ export default function PromptsConnect() {
   return (
     <div style={{ padding: PAGE_PAD, maxWidth: 920 }}>
       <PageHeader
-        title="Connect your agent"
+        title="Connect an AI app"
         description="Send prompts from Arceo straight to Claude Code, Cursor or another coding agent. Set it up once, then pick “My connected agent” when you send."
       />
 

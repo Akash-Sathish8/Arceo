@@ -386,8 +386,8 @@ export default function History(): React.ReactElement {
   return (
     <div className="p-10">
       <PageHeader
-        title="History"
-        description="Every action your agents took, and every change your team made."
+        title="Activity log"
+        description="Everything your AI did, and every change your team made."
         actions={
           <button type="button" className="btn btn--secondary" onClick={handleExport}>
             <Download size={15} strokeWidth={1.9} />

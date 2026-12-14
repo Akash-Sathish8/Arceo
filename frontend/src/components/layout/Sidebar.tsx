@@ -29,7 +29,8 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
   ScrollText,
-  ArrowLeftRight,
+  ChevronRight,
+  Home,
   Layers,
   Plug,
 } from "lucide-react";
@@ -38,7 +39,8 @@ import LogoMark, { ArceoWordmark } from "@/components/shared/LogoMark";
 import { apiFetch, isLoggedIn, getUser, logout } from "@/lib/api";
 import { deriveOrgName } from "@/lib/orgName";
 import { useSidebarStore } from "@/store/sidebar";
-import { useWorkspaceStore } from "@/store/workspace";
+
+const MORE = "More tools";
 
 interface NavItem {
   id: string;
@@ -60,12 +62,6 @@ export default function Sidebar({ drawer = false }: { drawer?: boolean }): React
   const collapsed = drawer ? false : storedCollapsed;
   const toggle = useSidebarStore((s) => s.toggle);
   const setMobileOpen = useSidebarStore((s) => s.setMobileOpen);
-  const workspace = useWorkspaceStore((s) => s.workspace);
-  const loadWorkspace = useWorkspaceStore((s) => s.load);
-  const setWorkspace = useWorkspaceStore((s) => s.set);
-
-  useEffect(() => { void loadWorkspace(); }, [loadWorkspace]);
-
   const user = getUser() as { email?: string } | null;
   const orgName = deriveOrgName(user?.email);
   const initial = (user?.email?.[0] ?? "A").toUpperCase();
@@ -100,23 +96,24 @@ export default function Sidebar({ drawer = false }: { drawer?: boolean }): React
     };
   }, []);
 
-  const promptItems: NavItem[] = [
-    { id: "prompts",   label: "Library",   to: "/prompts",   Icon: ScrollText,   group: "Prompts" },
-    { id: "prompt-connect", label: "Connect your agent", to: "/prompts/connect", Icon: Plug, group: "Prompts" },
-    { id: "prompt-workflows", label: "Prompt workflows", to: "/prompt-workflows", Icon: Layers, group: "Prompts" },
+  // Three areas, each named for the job it does, in words that need no
+  // background in software. Builder tools sit under "More tools", closed by default.
+  const navItems: NavItem[] = [
+    { id: "home",      label: "Home",                to: "/",                 Icon: Home,         group: null },
+    { id: "prompts",   label: "Prompt library",      to: "/prompts",          Icon: ScrollText,   group: "Prompts" },
+    { id: "prompt-workflows", label: "Multi-step prompts", to: "/prompt-workflows", Icon: Layers, group: "Prompts" },
+    { id: "prompt-connect", label: "Connect an AI app", to: "/prompts/connect", Icon: Plug,       group: "Prompts" },
+    { id: "approvals", label: "Waiting for your OK", to: "/approvals",        Icon: ShieldCheck,  group: "Security", badge: pendingCount > 0 ? pendingCount : undefined },
+    { id: "agents",    label: "Your AI tools",       to: "/agents",           Icon: LayoutGrid,   group: "Security" },
+    { id: "history",   label: "Activity log",        to: "/history",          Icon: Clock,        group: "Security" },
+    { id: "spend",     label: "Spending",            to: "/spend",            Icon: Banknote,     group: "Cost" },
+    { id: "sandbox",   label: "Test runs",           to: "/sandbox",          Icon: FlaskConical, group: MORE },
+    { id: "workflows", label: "Workflows",           to: "/workflows",        Icon: GitBranch,    group: MORE },
+    { id: "compare",   label: "Rule changes",        to: "/compare",          Icon: GitCompare,   group: MORE },
   ];
-  const agentItems: NavItem[] = [
-    { id: "agents",    label: "Agents",    to: "/",          Icon: LayoutGrid,   group: null },
-    { id: "approvals", label: "Approvals", to: "/approvals", Icon: ShieldCheck,  group: "Monitor", badge: pendingCount > 0 ? pendingCount : undefined },
-    { id: "history",   label: "History",   to: "/history",   Icon: Clock,        group: "Monitor" },
-    { id: "spend",     label: "Spend",     to: "/spend",     Icon: Banknote,     group: "Monitor" },
-    { id: "sandbox",   label: "Sandbox",   to: "/sandbox",   Icon: FlaskConical, group: "Tools" },
-    { id: "workflows", label: "Workflows", to: "/workflows", Icon: GitBranch,    group: "Tools" },
-    { id: "compare",   label: "Policy diff", to: "/compare", Icon: GitCompare,  group: "Tools" },
-  ];
-  // A prompts workspace (founders and agencies) sees only the prompt library;
-  // the agent-governance tools are one click away, not in their face.
-  const navItems: NavItem[] = workspace === "prompts" ? promptItems : [...agentItems, ...promptItems];
+  const onMoreTool = navItems.some((i) => i.group === MORE && pathname.startsWith(i.to));
+  const [moreOpen, setMoreOpen] = useState(onMoreTool);
+  useEffect(() => { if (onMoreTool) setMoreOpen(true); }, [onMoreTool]);
 
   const groups: { name: string | null; items: NavItem[] }[] = [];
   for (const item of navItems) {
@@ -170,13 +167,24 @@ export default function Sidebar({ drawer = false }: { drawer?: boolean }): React
       <nav className="flex-1 px-3 space-y-1 overflow-y-auto">
         {groups.map((g, gi) => (
           <div key={gi}>
-            {g.name && !collapsed && (
-              <div className="pt-4 pb-2 px-4 font-eyebrow text-eyebrow text-rail-secondary uppercase">
+            {g.name && g.name !== MORE && !collapsed && (
+              <div className="pt-5 pb-2 px-4 font-eyebrow text-eyebrow text-rail-primary font-semibold uppercase">
                 {g.name}
               </div>
             )}
+            {g.name === MORE && !collapsed && (
+              <button
+                type="button"
+                onClick={() => setMoreOpen((o) => !o)}
+                aria-expanded={moreOpen}
+                className="w-full flex items-center gap-1.5 mt-5 mb-1 px-4 py-1.5 bg-transparent border-0 cursor-pointer font-eyebrow text-eyebrow text-rail-secondary uppercase hover:text-rail-primary"
+              >
+                <ChevronRight size={13} strokeWidth={2} className="transition-transform" style={{ transform: moreOpen ? "rotate(90deg)" : undefined }} />
+                {g.name}
+              </button>
+            )}
             {g.name && collapsed && <div className="h-px bg-neutral-border mx-2 my-2.5" />}
-            {g.items.map((item) => (
+            {(g.name !== MORE || moreOpen || collapsed) && g.items.map((item) => (
               <NavLink
                 key={item.id}
                 to={item.to}
@@ -202,29 +210,7 @@ export default function Sidebar({ drawer = false }: { drawer?: boolean }): React
           </div>
         ))}
 
-        <div className="mt-8 pt-4 border-t border-neutral-border">
-          {/* Workspace switch: a real button (bordered card, icon, two lines) so
-              it doesn't read as a nav link or a caption. Icon-only when collapsed. */}
-          <button
-            type="button"
-            onClick={() => void setWorkspace(workspace === "prompts" ? "agents" : "prompts")}
-            title={collapsed ? (workspace === "prompts" ? "Show agent governance tools" : "Switch to prompts only") : undefined}
-            aria-label={workspace === "prompts" ? "Show agent governance tools" : "Switch to prompts only"}
-            className={`w-full flex items-center gap-3 mb-3 rounded-lg cursor-pointer transition-colors hover:border-rail-active ${collapsed ? "justify-center px-0 py-2.5" : "px-3 py-2.5 text-left"}`}
-            style={{ background: "var(--card)", border: "1px solid var(--line)", boxShadow: "var(--shadow-card-new)" }}
-          >
-            <ArrowLeftRight size={18} strokeWidth={1.8} className="text-rail-primary shrink-0" />
-            {!collapsed && (
-              <span className="flex flex-col min-w-0">
-                <span className="text-body font-semibold text-rail-primary">
-                  {workspace === "prompts" ? "Show agent tools" : "Prompts only"}
-                </span>
-                <span className="text-meta text-rail-secondary">
-                  {workspace === "prompts" ? "Agents, approvals, spend" : "Hide the agent tools"}
-                </span>
-              </span>
-            )}
-          </button>
+        <div className="mt-6 pt-4 border-t border-neutral-border">
           <NavLink
             to="/settings"
             className={linkClass}

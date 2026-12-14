@@ -287,7 +287,7 @@ export default function AgentTryPanel({ promptId, body, variables }: {
             Add one of your agents to see what this prompt could make it do, and what it would cost there.
           </p>
           <Button size="sm" variant="secondary" icon={<Bot size={13} />} style={{ marginTop: 10 }}
-            onClick={() => void setWorkspace("agents").then(() => navigate("/"))}>
+            onClick={() => void setWorkspace("agents").then(() => navigate("/agents"))}>
             Add an agent
           </Button>
         </div>

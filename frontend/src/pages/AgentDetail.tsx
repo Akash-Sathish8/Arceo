@@ -1582,7 +1582,7 @@ export default function AgentDetail() {
     try {
       await apiFetch(`/api/authority/agent/${agentId}`, { method: 'DELETE' })
       toast('Agent deleted')
-      navigate('/')
+      navigate('/agents')
     } catch (err: unknown) {
       toast(
         'Failed to delete: ' + (err instanceof Error ? err.message : 'Unknown error'),
@@ -1787,7 +1787,7 @@ export default function AgentDetail() {
     return (
       <div className="p-8 max-w-5xl mx-auto">
         <Link
-          to="/"
+          to="/agents"
           className="inline-flex items-center gap-1.5 text-sm text-gray-500 hover:text-gray-800 mb-6 transition-colors"
         >
           <ArrowLeft className="w-4 h-4" />
@@ -1805,7 +1805,7 @@ export default function AgentDetail() {
     return (
       <div className="p-8 max-w-5xl mx-auto">
         <Link
-          to="/"
+          to="/agents"
           className="inline-flex items-center gap-1.5 text-sm text-gray-500 hover:text-gray-800 mb-6 transition-colors"
         >
           <ArrowLeft className="w-4 h-4" />
@@ -1984,7 +1984,7 @@ export default function AgentDetail() {
       {/* Top bar */}
       <div className="flex items-center justify-between mb-5 flex-wrap gap-2">
         <Link
-          to="/"
+          to="/agents"
           className="inline-flex items-center gap-1.5 text-sm text-gray-500 hover:text-gray-800 transition-colors"
         >
           <ArrowLeft className="w-4 h-4" />

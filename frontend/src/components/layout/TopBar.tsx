@@ -19,28 +19,29 @@ import { useCommandPaletteStore } from "@/store/commandPalette";
 
 /** Top-level route → crumb. Deeper crumbs are appended by the route params. */
 const SECTION: Record<string, string> = {
-  "": "Agents",
-  agent: "Agents",
-  approvals: "Approvals",
-  history: "History",
-  executions: "History",
-  audit: "History",
-  spend: "Spend",
-  sandbox: "Sandbox",
-  sweep: "Sandbox",
+  "": "Home",
+  agents: "Security",
+  agent: "Security",
+  approvals: "Security",
+  history: "Security",
+  executions: "Security",
+  audit: "Security",
+  spend: "Cost",
+  sandbox: "Test runs",
+  sweep: "Test runs",
   workflows: "Workflows",
-  compare: "Policy diff",
+  compare: "Rule changes",
   settings: "Settings",
   prompts: "Prompts",
-  "prompt-workflows": "Prompt workflows",
+  "prompt-workflows": "Prompts",
   "prompt-compare": "Compare",
   p: "Prompts",
   creators: "Creators",
 };
 
 const LEAF: Record<string, string> = {
-  spend: "Cost portfolio",
-  connect: "Connect your agent",
+  spend: "Forecast",
+  connect: "Connect an AI app",
   new: "New prompt",
   policies: "Policies",
 };
