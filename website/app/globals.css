@@ -164,3 +164,33 @@
 .skip-link:focus {
   top: 12px;
 }
+
+/* ── Explainer animations ──────────────────────────────────────────────────
+   Each scene plays once when its step opens (the stage remounts it), using
+   these keyframes through the .xp-a class and its custom properties:
+   --xa name, --xd duration, --xt delay. Reduced motion shows the end frame. */
+@keyframes xp-in { from { opacity: 0; transform: translateY(8px); } }
+@keyframes xp-pop { from { opacity: 0; transform: scale(0.94); } }
+@keyframes xp-fade { from { opacity: 0; } }
+@keyframes xp-type { from { clip-path: inset(0 100% 0 0); } }
+@keyframes xp-dim { to { opacity: 0.22; } }
+@keyframes xp-press { 50% { transform: scale(0.94); } }
+@keyframes xp-scan { from { top: 0%; opacity: 0; } 10% { opacity: 1; } 90% { opacity: 1; } to { top: 100%; opacity: 0; } }
+@keyframes xp-grow-x { from { transform: scaleX(var(--f0, 0)); } }
+@keyframes xp-grow-y { from { transform: scaleY(0); } }
+@keyframes xp-range { from { left: var(--l0); width: var(--w0); } }
+@keyframes xp-bar { from { transform: scaleX(0); } to { transform: scaleX(1); } }
+
+.xp-a {
+  animation: var(--xa, xp-in) var(--xd, 450ms) cubic-bezier(0.22, 1, 0.36, 1) var(--xt, 0ms) both;
+}
+.xp-bar { animation: xp-bar linear both; transform-origin: left; }
+@media (hover: hover) {
+  .xp:hover .xp-bar { animation-play-state: paused; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .xp-stage *, .xp-stage *::before, .xp-stage *::after {
+    animation-duration: 1ms !important;
+    animation-delay: 0ms !important;
+  }
+}

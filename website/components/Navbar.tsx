@@ -14,6 +14,7 @@ import { APP_URL } from "@/lib/site";
 const LINKS = [
   { href: "/prompts", label: "Prompts" },
   { href: "/security", label: "Security" },
+  { href: "/cost", label: "Cost" },
 ] as const;
 
 export default function Navbar() {

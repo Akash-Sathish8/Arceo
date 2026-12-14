@@ -13,6 +13,7 @@ export default function Footer() {
         <nav aria-label="Footer" className="flex flex-wrap gap-x-6 gap-y-2 text-[14px] text-ink-2">
           <Link href="/prompts" className="hover:text-ink">Prompts</Link>
           <Link href="/security" className="hover:text-ink">Security</Link>
+          <Link href="/cost" className="hover:text-ink">Cost</Link>
           <Link href="/book-demo" className="hover:text-ink">Book a demo</Link>
           {APP_URL && <a href={`${APP_URL}/login`} className="hover:text-ink">Sign in</a>}
         </nav>
