@@ -24,7 +24,7 @@ const START_HREF = APP_URL ? `${APP_URL}/login?for=prompts` : "/book-demo";
 const STEPS = [
   {
     title: "Pick a prompt",
-    body: "Find your team's prompts by the work they do. Adding a new one takes a minute.",
+    body: "Find the most optimal agent instructions.",
     scene: <PickScene />,
     ms: 4500,
   },
