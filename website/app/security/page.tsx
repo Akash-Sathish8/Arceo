@@ -27,25 +27,25 @@ export const metadata: Metadata = {
 const STEPS = [
   {
     title: "Know each agent's blast radius",
-    body: "Arceo lists every action your agent can take and scores the worst it could do, from 0 to 100.",
+    body: "See the worst each agent could do.",
     scene: <ScoreScene />,
     ms: 5000,
   },
   {
     title: "Gate the risky actions",
-    body: "Block an action, make it wait for a person's OK, or allow it only under a limit, like refunds up to $100.",
+    body: "Block or approve any risky action.",
     scene: <GateScene />,
     ms: 6000,
   },
   {
     title: "Secure the handoffs",
-    body: "When one agent passes work to another, Arceo checks the pair. If one reads customer data and the next emails it out, Arceo flags it.",
+    body: "Arceo checks what passes between agents.",
     scene: <HandoffScene />,
     ms: 6500,
   },
   {
     title: "Test the whole workflow",
-    body: "Run the workflow in a test before it goes live. Arceo shows the risky permissions no agent used, so you can take them away.",
+    body: "Remove the permissions no agent needs.",
     scene: <TestScene />,
     ms: 6000,
   },
@@ -70,7 +70,7 @@ export default function SecurityPage() {
             Gate every agent. Secure every workflow.
           </h1>
           <p className="mt-5 max-w-[540px] text-[17px] leading-relaxed text-ink-2">
-            Arceo checks every action and every handoff between agents, and stops the ones that could hurt you.
+            Arceo stops risky actions before your agents take them.
           </p>
         </section>
 

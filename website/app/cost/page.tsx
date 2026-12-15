@@ -16,31 +16,31 @@ export const metadata: Metadata = {
 const STEPS = [
   {
     title: "A first estimate before launch",
-    body: "Add an agent and Arceo prices it from its model and tools. The range is wide because nothing has run yet.",
+    body: "Get a cost estimate before launch.",
     scene: <EstimateScene />,
     ms: 4500,
   },
   {
     title: "Test runs narrow it",
-    body: "Run the agent through test cases in Arceo. The forecast now uses how many steps it takes and how long its replies are.",
+    body: "Test runs tighten the range.",
     scene: <SandboxScene />,
     ms: 5000,
   },
   {
     title: "Real use sets the number",
-    body: "After 50 calls over 3 days, Arceo forecasts from real use, within 15%. You see what each part costs.",
+    body: "Real use gets it within 15%.",
     scene: <LiveScene />,
     ms: 6000,
   },
   {
     title: "Set a budget for each agent",
-    body: "Arceo alerts you in Slack at 80% of it, or wherever you choose. If calls go through Arceo, it refuses the one that would pass the budget before you pay for it.",
+    body: "Get alerted at 80%. Arceo can stop it at 100%.",
     scene: <BudgetScene />,
     ms: 6500,
   },
   {
     title: "Spike alerts say why",
-    body: "If an agent spends 3 times its usual daily amount, Arceo tells you what changed: more calls, bigger calls or a new model.",
+    body: "Arceo tells you when spend jumps, and why.",
     scene: <SpikeScene />,
     ms: 6000,
   },
@@ -56,8 +56,7 @@ export default function CostPage() {
             Know what an agent will cost before it goes live.
           </h1>
           <p className="mt-5 max-w-[540px] text-[17px] leading-relaxed text-ink-2">
-            Arceo forecasts each agent&apos;s monthly bill, sharpens the number as the agent runs, and warns you before
-            it passes your budget.
+            Arceo forecasts each agent&apos;s bill and warns you before it passes your budget.
           </p>
         </section>
 
