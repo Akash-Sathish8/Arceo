@@ -63,7 +63,7 @@ export function HistoryScene() {
     <div className={PANEL}>
       <div className="flex items-center justify-between border-b px-4 py-3">
         <span className="text-[13px] font-semibold text-ink">History</span>
-        <span className="hidden text-[12px] text-ink-4 sm:inline">each entry sealed to the one before</span>
+        <span className="hidden text-[12px] text-ink-4 sm:inline">each entry linked to the one before</span>
       </div>
       <ol className="px-4 py-2">
         {ROWS.map((r, i) => {
@@ -101,7 +101,7 @@ export function HistoryScene() {
         })}
       </ol>
       <div className="xp-a border-t bg-critical-bg px-4 py-3 text-[13px] font-medium text-critical" style={a(2700, "xp-pop", 300)}>
-        Check failed at entry 3. Nothing after it can be trusted.
+        Check failed at entry 3 and every entry after it.
       </div>
     </div>
   );

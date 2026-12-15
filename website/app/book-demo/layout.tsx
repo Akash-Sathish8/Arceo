@@ -6,7 +6,7 @@ export const metadata: Metadata = {
   // Bare title — the root layout's template appends "· Arceo".
   title: "Book a demo",
   description:
-    "Bring one real AI agent and we'll put a monthly cost figure and a worst-case dollar number on it with you, on a live walkthrough.",
+    "Bring one AI agent or prompt. In 30 minutes we show you what it could break and what it will cost each month.",
   alternates: { canonical: "/book-demo" },
 };
 

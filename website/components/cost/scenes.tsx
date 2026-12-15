@@ -73,7 +73,7 @@ export function EstimateScene() {
 export function SandboxScene() {
   return (
     <div className={PANEL}>
-      <ForecastBar from="low" to="medium" level="Medium" basis="From test runs in the sandbox" />
+      <ForecastBar from="low" to="medium" level="Medium" basis="From test runs in Arceo" />
     </div>
   );
 }
@@ -119,7 +119,7 @@ export function BudgetScene() {
         </div>
       </div>
       <div className="xp-a rounded-lg border border-critical-line bg-critical-bg p-3 text-[13px] leading-snug text-critical" style={a(3500, "xp-pop", 300)}>
-        At $3,500, the next call through Arceo is turned away before it&apos;s paid for.
+        At $3,500, Arceo refuses the next call before you pay for it.
       </div>
     </div>
   );
