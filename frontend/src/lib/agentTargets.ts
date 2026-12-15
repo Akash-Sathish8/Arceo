@@ -467,7 +467,7 @@ export const CURSOR_WEB_PROMPT = "https://cursor.com/link/prompt?text="
  *  have an active connection; the Send dialog sends it through the server. */
 export const CONNECTED_TARGET: AgentTarget = {
   id: "connected",
-  name: "My connected agent",
+  name: "My AI app (Claude, ChatGPT…)",
   group: "coding",
   kind: "mcp",
   build: fixed(""),

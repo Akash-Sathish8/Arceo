@@ -117,6 +117,10 @@ const AUDIT_ACTION_LABELS: Record<string, string> = {
   IMPORT_MCP: "Imported via MCP",
   IMPORT_OPENAI: "Imported via OpenAI",
   APPLY_POLICY: "Applied policy",
+  CONNECT_AI_APP: "Connected an AI app",
+  DISCONNECT_AI_APP: "Disconnected an AI app",
+  AI_APP_USED_PROMPT: "AI app used a prompt",
+  AI_APP_SAVED_PROMPT: "AI app saved a prompt",
 };
 
 const SYSTEM_ACTIONS = new Set([

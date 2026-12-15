@@ -25,7 +25,7 @@ import { toast } from "@/components/shared/Toast"
 import { EYEBROW, FIELD, Label } from "@/components/prompts/ui"
 import { blankName, blankPlaceholder, exampleHint, fillPrompt, importantWarnings, variablesIn } from "@/lib/promptFormat"
 import { recordUse, type DangerSummary, type Prompt, type VariableSpec } from "@/lib/promptsApi"
-import { listAgentTokens, sendToAgent } from "@/lib/agentApi"
+import { listConnections, sendToAgent } from "@/lib/agentApi"
 import {
   CONNECTED_SAY, CONNECTED_SLASH, CONNECTED_TARGET, GROUP_LABEL, GROUP_ORDER, TARGETS,
   actsOnComputer, copyText, findTarget, rememberTarget, rememberedTargetId, searchTargets, sendTo,
@@ -182,12 +182,12 @@ export default function SendDialog({ prompt, signedIn, onClose, initialValues, s
     }
   }, [])
 
-  // "My connected agent" shows only when the person has a live connection.
+  // "My AI app" shows only when the person has a live connection (signed-in app or pasted key).
   useEffect(() => {
     if (!signedIn || !prompt.id) return
     let live = true
-    listAgentTokens()
-      .then((ts) => { if (live) setConnected(ts.some((t) => !t.revoked_at)) })
+    listConnections()
+      .then((cs) => { if (live) setConnected(cs.some((c) => !c.revoked_at)) })
       .catch(() => { /* no connections yet, or the server is older: just don't offer it */ })
     return () => { live = false }
   }, [signedIn, prompt.id])
@@ -312,17 +312,17 @@ export default function SendDialog({ prompt, signedIn, onClose, initialValues, s
         )}
         {connected && prompt.unsaved && !searching && (
           <p style={{ fontSize: "var(--fs-small)", color: "var(--ink-500)", margin: "0 0 12px", lineHeight: 1.5 }}>
-            Save your changes first to send this to your connected agent.
+            Save your changes first to send this to your AI app.
           </p>
         )}
         {canConnect && !searching && (
           <div style={{ marginBottom: 14 }}>
-            <div style={{ ...EYEBROW, marginBottom: 6 }}>Your agent</div>
+            <div style={{ ...EYEBROW, marginBottom: 6 }}>Your AI app</div>
             <div style={GRID}>
               <TargetButton target={CONNECTED_TARGET} last={lastUsable?.id === CONNECTED_TARGET.id} onPick={pick} />
             </div>
             <p style={{ fontSize: "var(--fs-micro)", color: "var(--ink-400)", marginTop: 6 }}>
-              Kept for 24 hours so your agent can pick it up.
+              Kept for 24 hours so your AI app can pick it up.
             </p>
           </div>
         )}
@@ -427,14 +427,14 @@ function DoneView({ done, filled, onAgain, onClose }: { done: Done; filled: stri
     return (
       <div>
         <div style={{ display: "flex", gap: 8, alignItems: "center", fontWeight: 600, fontSize: "var(--fs-body)" }}>
-          <Check size={16} style={{ color: "var(--ink-700)" }} /> Sent. In your agent, say:
+          <Check size={16} style={{ color: "var(--ink-700)" }} /> Sent. In your AI app, say:
         </div>
         <div style={{ marginTop: 10 }}><CopyLine text={CONNECTED_SAY} label="Copy what to say" /></div>
         <p style={{ fontSize: "var(--fs-small)", color: "var(--ink-500)", margin: "12px 0 6px", lineHeight: 1.5 }}>
           In Claude Code you can also type:
         </p>
         <CopyLine text={CONNECTED_SLASH} label="Copy the Claude Code shortcut" />
-        <p style={{ fontSize: "var(--fs-micro)", color: "var(--ink-400)", marginTop: 10 }}>It waits for your agent for 24 hours.</p>
+        <p style={{ fontSize: "var(--fs-micro)", color: "var(--ink-400)", marginTop: 10 }}>It waits for your AI app for 24 hours.</p>
         {buttons}
       </div>
     )

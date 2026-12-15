@@ -126,6 +126,7 @@ async def _tenant_context(request: Request, call_next):
     import db as _db
 
     org = "system"
+    user_id = None
     try:
         key = request.headers.get("X-API-Key", "")
         if key:
@@ -134,12 +135,14 @@ async def _tenant_context(request: Request, call_next):
                 org = row.get("org_id") or "system"
         else:
             auth = request.headers.get("Authorization", "")
-            # An Arceo Prompts agent connection key ("ap_...", /mcp) is not a JWT: the MCP
-            # endpoint checks it and sets the org itself, so it isn't a resolution failure.
-            if auth.lower().startswith("bearer ") and not auth[7:].strip().startswith("ap_"):
+            # An Arceo Prompts connection key ("ap_...") or app sign-in ("ao_...") is not a
+            # JWT: the MCP endpoint checks it and sets the org itself, so it isn't a
+            # resolution failure.
+            if auth.lower().startswith("bearer ") and not auth[7:].strip().startswith(("ap_", "ao_")):
                 from auth import verify_token
                 payload = verify_token(auth[7:])
                 org = payload.get("org_id") or "system"
+                user_id = payload.get("sub") or None
     except Exception as e:
         # LOW-014 (second half): this used to swallow the failure silently, so a
         # request whose credential could not be resolved ran with FULL RLS access
@@ -158,9 +161,11 @@ async def _tenant_context(request: Request, call_next):
     request.state.org_id = org
 
     token = _db.current_org.set(org)
+    user_token = _db.current_user.set(user_id)
     try:
         return await call_next(request)
     finally:
+        _db.current_user.reset(user_token)
         _db.current_org.reset(token)
 
 
@@ -177,7 +182,11 @@ _MUTATING_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
 # Writes anyone signed in may make to their OWN things, whatever their role: turning off
 # one of your own agent connections (the endpoint only ever touches the caller's own key,
 # and a viewer's key keeps working for reading until they turn it off).
-_RBAC_SELF_SERVICE = ((("DELETE",), re.compile(r"^/api/prompts/agent-tokens/[^/]+$")),)
+_RBAC_SELF_SERVICE = ((("DELETE",), re.compile(r"^/api/prompts/agent-tokens/[^/]+$")),
+                      # Connecting your own AI app, and turning off your own connection
+                      # (an admin may turn off anyone's: prompts/oauth_router checks).
+                      (("POST",), re.compile(r"^/api/oauth/requests/[^/]+/decision$")),
+                      (("DELETE",), re.compile(r"^/api/prompts/connections/[^/]+$")))
 
 
 def _rbac_self_service(method: str, path: str) -> bool:
@@ -858,8 +867,11 @@ def cron_purge_llm_captures(request: Request):
     from prompts.sends import purge_expired as purge_prompt_sends
     with get_db() as conn:
         out = purge_expired_captures(conn)
-        # The same daily retention sweep also drops expired prompt sends (prompts/sends.py).
+        # The same daily retention sweep also drops expired prompt sends (prompts/sends.py)
+        # and spent or expired AI-app sign-in codes and tokens (prompts/oauth.py).
         out["prompt_sends_purged"] = purge_prompt_sends(conn)
+        from prompts.oauth import purge_expired as purge_prompt_oauth
+        out["prompt_oauth_purged"] = purge_prompt_oauth(conn)
         return out
 
 
@@ -8424,6 +8436,7 @@ from prompts.workspace_router import router as _workspace_router  # noqa: E402
 from prompts.similar_router import router as _prompts_similar_router  # noqa: E402
 from prompts.similar_router import public_router as _prompts_similar_public_router  # noqa: E402
 from prompts.agent_router import router as _prompts_agent_router  # noqa: E402
+from prompts.oauth_router import router as _prompts_oauth_router  # noqa: E402
 from prompts.mcp_server import mount_mcp as _mount_prompts_mcp  # noqa: E402
 
 # ⚠️ ORDER: these fixed paths (/api/prompts/similar, /agent-tokens, /sends) must
@@ -8432,6 +8445,7 @@ from prompts.mcp_server import mount_mcp as _mount_prompts_mcp  # noqa: E402
 app.include_router(_prompts_similar_router)
 app.include_router(_prompts_similar_public_router)
 app.include_router(_prompts_agent_router)
+app.include_router(_prompts_oauth_router)
 app.include_router(_prompts_router)
 app.include_router(_prompts_public_router)
 app.include_router(_prompt_workflows_router)

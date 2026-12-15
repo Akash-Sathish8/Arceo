@@ -18,6 +18,11 @@
     { "source": "/proxy/(.*)", "destination": { "service": "backend" } },
     { "source": "/mock/(.*)", "destination": { "service": "backend" } },
     { "source": "/mcp", "destination": { "service": "backend" } },
+    { "source": "/.well-known/(.*)", "destination": { "service": "backend" } },
+    { "source": "/authorize", "destination": { "service": "backend" } },
+    { "source": "/token", "destination": { "service": "backend" } },
+    { "source": "/register", "destination": { "service": "backend" } },
+    { "source": "/revoke", "destination": { "service": "backend" } },
     { "source": "/(.*)", "destination": { "service": "frontend" } }
   ],
   "crons": [

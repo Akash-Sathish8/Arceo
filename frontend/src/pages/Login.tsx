@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef } from 'react'
+import { takeAfterLogin } from '@/lib/afterLogin'
 import { useNavigate } from 'react-router-dom'
 import { Shield, ArrowRight, ArrowLeft, Check, Eye, EyeOff, AlertCircle } from 'lucide-react'
 import { apiFetch, setToken, setUser } from '@/lib/api'
@@ -369,7 +370,7 @@ export default function Login() {
       })
       setToken(data.token); setUser(data.user); markDemoSession(isDemo)
       if (isDemo) toast('Signed in to the shared demo account')
-      navigate('/')
+      navigate(takeAfterLogin() ?? '/')
     } catch (err) {
       // 401 is genuinely bad credentials; anything else (network, 500, rate
       // limit) must surface its real message, not a misleading "wrong password".

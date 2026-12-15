@@ -26,6 +26,7 @@ import NotFound from '@/pages/NotFound'
 import PromptLibrary from '@/pages/PromptLibrary'
 import PromptDetail from '@/pages/PromptDetail'
 import PromptsConnect from '@/pages/PromptsConnect'
+import ConnectAllow from '@/pages/ConnectAllow'
 import PublicPrompt from '@/pages/PublicPrompt'
 import PromptWorkflows from '@/pages/PromptWorkflows'
 import PromptWorkflowBuilder from '@/pages/PromptWorkflowBuilder'
@@ -162,6 +163,8 @@ createRoot(document.getElementById('root')!).render(
             <Route path="/prompt-workflows" element={<ProtectedRoute><PromptWorkflows /></ProtectedRoute>} />
             <Route path="/prompt-workflows/:workflowId" element={<ProtectedRoute><PromptWorkflowBuilder /></ProtectedRoute>} />
             <Route path="/prompts/connect" element={<ProtectedRoute><PromptsConnect /></ProtectedRoute>} />
+            {/* Sign in with Arceo: the page an AI app sends you to. Handles signed-out itself. */}
+            <Route path="/connect/allow" element={<ConnectAllow />} />
             <Route path="/prompts/:promptId" element={<ProtectedRoute><PromptDetail /></ProtectedRoute>} />
             <Route path="/prompt-compare" element={<ProtectedRoute><Battles /></ProtectedRoute>} />
             <Route path="/prompt-compare/:battleId" element={<ProtectedRoute><BattleDetail /></ProtectedRoute>} />

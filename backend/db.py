@@ -13,6 +13,7 @@ import uuid
 from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
+from typing import Optional
 
 import json
 
@@ -97,6 +98,10 @@ _POOL = ConnectionPool(
 import contextvars
 
 current_org: contextvars.ContextVar[str] = contextvars.ContextVar("current_org", default="system")
+# The signed-in person a request acts for (JWT `sub`, or the user behind an MCP
+# connection), or None for system work (jobs, seed, scripts). Prompt drafts are
+# visible only to their author (prompts.store.hidden_draft_ids); None skips that.
+current_user: contextvars.ContextVar[Optional[str]] = contextvars.ContextVar("current_user", default=None)
 
 
 @contextmanager

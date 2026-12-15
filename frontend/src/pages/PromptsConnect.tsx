@@ -1,12 +1,16 @@
 /**
- * "Connect your agent" (docs/prompts-rework-plan.md §5): one click makes a
- * key, then each agent gets its own setup (a one-click install link where the
- * agent has one, otherwise a command or a settings snippet to paste). After
- * that, "Send to… → My connected agent" puts a prompt in the person's inbox and
- * their agent fetches it when they say "run my Arceo prompt".
+ * "Connect an AI app": one address for every AI app (Claude, ChatGPT,
+ * Copilot, coding tools). The app finds Arceo's sign-in by itself; the person
+ * clicks Allow on /connect/allow (backend prompts/oauth.py). Coding tools that
+ * can't sign in can still use a key (the older path, under "Use a key instead").
  *
- * The key is shown once and never stored in the browser. Test it sends a
- * harmless sample and watches until the agent picks it up.
+ * Then, in the app: "find me an Arceo prompt for...", "save this as an Arceo
+ * prompt", or "run my Arceo prompt" after Send to... -> My AI app.
+ *
+ * Connected apps lists both kinds, with Disconnect. Admins can switch to
+ * everyone in the workspace and disconnect anyone's.
+ *
+ * A key is shown once and never stored in the browser.
  */
 
 import { useCallback, useEffect, useRef, useState } from "react"
@@ -16,12 +20,13 @@ import ErrorState from "@/components/shared/ErrorState"
 import { toast } from "@/components/shared/Toast"
 import { Button } from "@/components/ui/Button"
 import { CopyLine } from "@/components/prompts/SendDialog"
-import { CARD, EYEBROW, FIELD, Label, PAGE_PAD, Pill, SegControl } from "@/components/prompts/ui"
+import { CARD, EYEBROW, FIELD, Label, PAGE_PAD, SegControl } from "@/components/prompts/ui"
 import {
-  createAgentToken, listAgentTokens, listSends, mcpUrl, revokeAgentToken, sendTestToAgent, testOutcome, waitingSends,
-  type AgentToken, type NewAgentToken,
+  createAgentToken, disconnect, listConnections, listSends, mcpUrl, sendTestToAgent, testOutcome, waitingSends,
+  type Connection, type NewAgentToken,
 } from "@/lib/agentApi"
-import { CONNECTED_SAY, CONNECTED_SLASH, connectSetups, copyText, type ConnectSetup } from "@/lib/agentTargets"
+import { getUser } from "@/lib/api"
+import { CONNECTED_SAY, connectSetups, copyText, type ConnectSetup } from "@/lib/agentTargets"
 import { timeAgo } from "@/lib/utils"
 
 const POLL_MS = 2_000
@@ -75,15 +80,66 @@ function SetupSteps({ setup }: { setup: ConnectSetup }) {
 
 type TestState =
   | { phase: "idle" }
-  // `earlier`: sends that were already waiting. The agent gets the test first
-  // (newest first), but one of these being picked up proves the connection too.
+  // `earlier`: sends that were already waiting. Any of them being picked up proves the connection too.
   | { phase: "waiting"; id: string; since: number; earlier: string[] }
   | { phase: "got-it"; earlier: boolean }
   | { phase: "timed-out" }
 
+type AppTab = "claude" | "chatgpt" | "copilot" | "coding"
+
+const APP_TABS: readonly { value: AppTab; label: string }[] = [
+  { value: "claude", label: "Claude" },
+  { value: "chatgpt", label: "ChatGPT" },
+  { value: "copilot", label: "Copilot" },
+  { value: "coding", label: "Coding tools" },
+]
+
+/** Plain steps per app. Each ends on Arceo's Allow page. */
+const claudeCodeAdd = (url: string) => `claude mcp add --transport http --scope user arceo ${url}`
+
+function steps(tab: AppTab): string[] {
+  switch (tab) {
+    case "claude":
+      return [
+        "In Claude (web or desktop), open Settings, then Connectors.",
+        "Click Add custom connector. Name it Arceo and paste the address.",
+        "Click Connect. An Arceo page opens: click Allow.",
+      ]
+    case "chatgpt":
+      return [
+        "In ChatGPT, open Settings, then Apps (called Connectors on some plans).",
+        "Create a new app. Name it Arceo, paste the address, and pick OAuth for sign-in. If you don't see Create, turn on Developer mode under Advanced.",
+        "An Arceo page opens: click Allow.",
+      ]
+    case "copilot":
+      return [
+        "In Microsoft Copilot Studio, open your agent, then Tools, then Add a tool.",
+        "Choose New tool, then Model Context Protocol. Paste the address and pick OAuth 2.0 with dynamic discovery.",
+        "Create it, then connect. An Arceo page opens: click Allow.",
+      ]
+    case "coding":
+      return [
+        "Claude Code: run the line below once in your terminal, then type /mcp and pick Arceo to sign in.",
+        "Cursor, VS Code, Windsurf and others: add a remote MCP server with this address. They open the Arceo page when it's needed.",
+        "Click Allow on the Arceo page.",
+      ]
+  }
+}
+
+const TRY_SAYING = [
+  "Find me an Arceo prompt for a staff FAQ",
+  "Save what I just asked as an Arceo prompt",
+  CONNECTED_SAY,
+]
+
 export default function PromptsConnect() {
-  const [tokens, setTokens] = useState<AgentToken[] | null>(null)
+  const url = mcpUrl()
+  const isAdmin = (getUser()?.role ?? "") === "admin"
+  const [tab, setTab] = useState<AppTab>("claude")
+  const [everyone, setEveryone] = useState(false)
+  const [rows, setRows] = useState<Connection[] | null>(null)
   const [loadError, setLoadError] = useState<string | null>(null)
+  const [showKey, setShowKey] = useState(false)
   const [label, setLabel] = useState("")
   const [creating, setCreating] = useState(false)
   const [fresh, setFresh] = useState<NewAgentToken | null>(null)
@@ -93,10 +149,10 @@ export default function PromptsConnect() {
   const pollRef = useRef<number | null>(null)
 
   const load = useCallback(() => {
-    listAgentTokens()
-      .then((t) => { setTokens(t); setLoadError(null) })
+    listConnections(everyone)
+      .then((r) => { setRows(r); setLoadError(null) })
       .catch((e: Error) => setLoadError(e.message))
-  }, [])
+  }, [everyone])
   useEffect(load, [load])
 
   // Watch for the test send being picked up.
@@ -118,8 +174,7 @@ export default function PromptsConnect() {
   async function create() {
     setCreating(true)
     try {
-      const t = await createAgentToken(label.trim() || "My agent")
-      setFresh(t)
+      setFresh(await createAgentToken(label.trim() || "My agent"))
       setLabel("")
       load()
     } catch (e) {
@@ -131,7 +186,6 @@ export default function PromptsConnect() {
 
   async function runTest() {
     try {
-      // Note what's already waiting: if the agent picks one of those up, it's connected too.
       const earlier = await listSends().then((l) => waitingSends(l).map((x) => x.id), () => [] as string[])
       const r = await sendTestToAgent()
       setTest({ phase: "waiting", id: r.id, since: Date.now(), earlier })
@@ -140,150 +194,151 @@ export default function PromptsConnect() {
     }
   }
 
-  async function turnOff(id: string) {
-    if (confirmOff !== id) { setConfirmOff(id); return }
+  async function turnOff(c: Connection) {
+    if (confirmOff !== c.id) { setConfirmOff(c.id); return }
     try {
-      await revokeAgentToken(id)
-      if (fresh?.id === id) setFresh(null)
+      await disconnect(c.id)
+      if (fresh?.id === c.id) setFresh(null)
       setConfirmOff(null)
-      toast("Turned off. That agent can't fetch prompts any more.")
+      toast(`Disconnected ${c.name}. It can't use your prompts any more.`)
       load()
     } catch (e) {
       toast((e as Error).message, "error")
     }
   }
 
-  const active = (tokens ?? []).filter((t) => !t.revoked_at)
-  const setups = fresh ? connectSetups(mcpUrl(), fresh.token) : []
+  const active = (rows ?? []).filter((c) => !c.revoked_at)
+  const mineActive = active.filter((c) => c.mine)
+  const setups = fresh ? connectSetups(url, fresh.token) : []
   const popular = setups.filter((s) => s.popular)
   const current = setups.find((s) => s.id === agent) ?? popular[0]
+  const small = { fontSize: "var(--fs-small)", color: "var(--ink-500)", lineHeight: 1.5 } as const
 
   return (
     <div style={{ padding: PAGE_PAD, maxWidth: 920 }}>
       <PageHeader
         title="Connect an AI app"
-        description="Send prompts from Arceo straight to Claude Code, Cursor or another coding agent. Set it up once, then pick “My connected agent” when you send."
+        description="Use your team's prompts inside Claude, ChatGPT, Copilot or a coding tool. Paste one address, click Allow, done."
       />
 
       <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
-        {/* 1. Make a key */}
-        <section style={CARD} aria-labelledby="connect-1">
-          <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
-            <Pill tone="accent">Step 1</Pill>
-            <h2 id="connect-1" style={{ fontSize: "var(--fs-title)", fontWeight: 600, margin: 0 }}>Make a key for your agent</h2>
+        {/* The address + per-app steps */}
+        <section style={CARD} aria-labelledby="connect-address">
+          <h2 id="connect-address" style={{ fontSize: "var(--fs-title)", fontWeight: 600, margin: "0 0 4px" }}>Your Arceo address</h2>
+          <p style={{ ...small, margin: "0 0 10px" }}>Paste it into your AI app. It asks you to sign in to Arceo and click Allow.</p>
+          <div style={{ maxWidth: 560 }}><CopyLine text={url} label="Copy the address" /></div>
+
+          <div style={{ marginTop: 18 }}>
+            <SegControl options={APP_TABS} value={tab} onChange={setTab} />
           </div>
-          {!fresh ? (
-            <>
-              <p style={{ fontSize: "var(--fs-small)", color: "var(--ink-500)", margin: "8px 0 12px", lineHeight: 1.5 }}>
-                The key lets your agent fetch the prompts you send it, and nothing else. You can turn it off any time.
-              </p>
-              <div style={{ display: "flex", gap: 10, alignItems: "flex-end", flexWrap: "wrap" }}>
-                <div style={{ flex: "1 1 220px", maxWidth: 320 }}>
-                  <Label htmlFor="key-label">Name it (optional)</Label>
-                  <input id="key-label" style={FIELD} value={label} maxLength={60} placeholder="My laptop"
-                    onChange={(e) => setLabel(e.target.value)}
-                    onKeyDown={(e) => { if (e.key === "Enter") void create() }} />
+          <ol style={{ margin: "14px 0 0", paddingLeft: 20, display: "flex", flexDirection: "column", gap: 8 }}>
+            {steps(tab).map((t) => (
+              <li key={t} style={{ fontSize: "var(--fs-body)", color: "var(--ink-800)", lineHeight: 1.5, overflowWrap: "anywhere" }}>{t}</li>
+            ))}
+          </ol>
+
+          {tab === "coding" && (
+            <div style={{ maxWidth: 640, marginTop: 10 }}>
+              <CopyLine text={claudeCodeAdd(url)} label="Copy the Claude Code line" />
+            </div>
+          )}
+
+          {tab === "coding" && (
+            <div style={{ marginTop: 14, borderTop: "1px solid var(--line-soft)", paddingTop: 12 }}>
+              {!showKey ? (
+                <button type="button" onClick={() => setShowKey(true)}
+                  style={{ background: "none", border: 0, padding: 0, cursor: "pointer", color: "var(--ink-600)", fontSize: "var(--fs-small)", textDecoration: "underline" }}>
+                  Your tool can't sign in? Use a key instead
+                </button>
+              ) : !fresh ? (
+                <div style={{ display: "flex", gap: 10, alignItems: "flex-end", flexWrap: "wrap" }}>
+                  <div style={{ flex: "1 1 220px", maxWidth: 320 }}>
+                    <Label htmlFor="key-label">Name the key (optional)</Label>
+                    <input id="key-label" style={FIELD} value={label} maxLength={60} placeholder="My laptop"
+                      onChange={(e) => setLabel(e.target.value)}
+                      onKeyDown={(e) => { if (e.key === "Enter") void create() }} />
+                  </div>
+                  <Button icon={<KeyRound size={14} />} loading={creating} onClick={() => void create()}>Make a key</Button>
                 </div>
-                <Button icon={<KeyRound size={14} />} loading={creating} onClick={() => void create()}>Make a key</Button>
-              </div>
-            </>
-          ) : (
-            <div style={{ marginTop: 10, display: "flex", flexDirection: "column", gap: 8 }}>
-              <p style={{ fontSize: "var(--fs-small)", color: "var(--ink-700)", margin: 0, lineHeight: 1.5 }}>
-                Here's your key. <b>Copy it now: you won't see it again.</b> Keep it private, like a password.
-              </p>
-              <CopyLine text={fresh.token} label="Copy the key" />
+              ) : (
+                <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+                  <p style={{ fontSize: "var(--fs-small)", color: "var(--ink-700)", margin: 0, lineHeight: 1.5 }}>
+                    Here's your key. <b>Copy it now: you won't see it again.</b> Keep it private, like a password.
+                  </p>
+                  <CopyLine text={fresh.token} label="Copy the key" />
+                  <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
+                    <SegControl options={popular.map((s) => ({ value: s.id, label: s.name }))}
+                      value={popular.some((s) => s.id === agent) ? agent : ("" as string)} onChange={setAgent} />
+                    <select aria-label="Other tools" style={{ ...FIELD, width: "auto", minWidth: 170 }}
+                      value={popular.some((s) => s.id === agent) ? "" : agent}
+                      onChange={(e) => { if (e.target.value) setAgent(e.target.value) }}>
+                      <option value="">Other tools…</option>
+                      {setups.filter((s) => !s.popular).map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+                    </select>
+                  </div>
+                  {current && <SetupSteps setup={current} />}
+                </div>
+              )}
             </div>
           )}
         </section>
 
-        {/* 2. Add it to your agent */}
-        <section style={{ ...CARD, opacity: fresh ? 1 : 0.6 }} aria-labelledby="connect-2">
-          <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
-            <Pill tone={fresh ? "accent" : "neutral"}>Step 2</Pill>
-            <h2 id="connect-2" style={{ fontSize: "var(--fs-title)", fontWeight: 600, margin: 0 }}>Add it to your agent</h2>
-          </div>
-          {!fresh ? (
-            <p style={{ fontSize: "var(--fs-small)", color: "var(--ink-500)", margin: "8px 0 0", lineHeight: 1.5 }}>
-              Make a key first. Then you'll get a one-click link or a line to paste for Claude Code, Cursor, VS Code, Codex,
-              Windsurf, Gemini, Zed, Cline, Kiro and others.
-            </p>
-          ) : (
-            <div style={{ marginTop: 12, display: "flex", flexDirection: "column", gap: 12 }}>
-              <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
-                <SegControl options={popular.map((s) => ({ value: s.id, label: s.name }))}
-                  value={popular.some((s) => s.id === agent) ? agent : ("" as string)} onChange={setAgent} />
-                <select aria-label="Other agents" style={{ ...FIELD, width: "auto", minWidth: 170 }}
-                  value={popular.some((s) => s.id === agent) ? "" : agent}
-                  onChange={(e) => { if (e.target.value) setAgent(e.target.value) }}>
-                  <option value="">Other agents…</option>
-                  {setups.filter((s) => !s.popular).map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
-                </select>
-              </div>
-              {current && <SetupSteps setup={current} />}
-              <p style={{ fontSize: "var(--fs-micro)", color: "var(--ink-400)", margin: 0, lineHeight: 1.5 }}>
-                Claude.ai and the Claude desktop app need a different kind of sign-in, so they can't connect yet.
-                For those, use Send to… and pick Claude.
-              </p>
-            </div>
-          )}
-        </section>
-
-        {/* 3. Test it */}
-        <section style={{ ...CARD, opacity: active.length ? 1 : 0.6 }} aria-labelledby="connect-3">
-          <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
-            <Pill tone={active.length ? "accent" : "neutral"}>Step 3</Pill>
-            <h2 id="connect-3" style={{ fontSize: "var(--fs-title)", fontWeight: 600, margin: 0 }}>Test it</h2>
-          </div>
-          <p style={{ fontSize: "var(--fs-small)", color: "var(--ink-500)", margin: "8px 0 12px", lineHeight: 1.5 }}>
-            We'll send your agent a harmless sample. Then, in your agent, say:
+        {/* Try saying */}
+        <section style={CARD} aria-labelledby="connect-try">
+          <h2 id="connect-try" style={{ fontSize: "var(--fs-title)", fontWeight: 600, margin: "0 0 4px" }}>Then try saying</h2>
+          <p style={{ ...small, margin: "0 0 10px" }}>
+            Your AI app finds and fills in your team's prompts, and asks before saving anything. New prompts are saved as drafts only you can see.
           </p>
-          <div style={{ display: "flex", flexDirection: "column", gap: 8, maxWidth: 520 }}>
-            <CopyLine text={CONNECTED_SAY} label="Copy what to say" />
-            <span style={{ fontSize: "var(--fs-micro)", color: "var(--ink-500)" }}>In Claude Code you can also type:</span>
-            <CopyLine text={CONNECTED_SLASH} label="Copy the Claude Code shortcut" />
+          <div style={{ display: "flex", flexDirection: "column", gap: 8, maxWidth: 560 }}>
+            {TRY_SAYING.map((t) => <CopyLine key={t} text={t} label={`Copy: ${t}`} />)}
           </div>
-          <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap", marginTop: 14 }} role="status" aria-live="polite">
-            <Button icon={<Send size={14} />} disabled={!active.length || test.phase === "waiting"} onClick={() => void runTest()}>
+          <p style={{ ...small, margin: "14px 0 8px" }}>
+            The last one runs a prompt you sent from Arceo with Send to… → My AI app. Check it works:
+          </p>
+          <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }} role="status" aria-live="polite">
+            <Button variant="secondary" icon={<Send size={14} />} disabled={!mineActive.length || test.phase === "waiting"}
+              onClick={() => void runTest()}>
               {test.phase === "idle" ? "Send a test" : "Send another test"}
             </Button>
-            {test.phase === "waiting" && (
-              <span style={{ fontSize: "var(--fs-small)", color: "var(--ink-600)", lineHeight: 1.5 }}>
-                Sent. Waiting for your agent to pick it up…
-              </span>
-            )}
+            {!mineActive.length && <span style={small}>Connect an app first.</span>}
+            {test.phase === "waiting" && <span style={small}>Sent. Now say “{CONNECTED_SAY}” in your AI app…</span>}
             {test.phase === "got-it" && (
               <span style={{ fontSize: "var(--fs-small)", color: "var(--ink-800)", display: "inline-flex", gap: 6, alignItems: "center" }}>
-                <Check size={15} aria-hidden /> {test.earlier ? "Your agent picked up a prompt you sent earlier. You're connected." : "Your agent got it. You're connected."}
+                <Check size={15} aria-hidden /> {test.earlier ? "Your app picked up a prompt you sent earlier. You're connected." : "Your app got it. You're connected."}
               </span>
             )}
-            {test.phase === "timed-out" && (
-              <span style={{ fontSize: "var(--fs-small)", color: "var(--ink-600)" }}>
-                Nothing yet. Check step 2, restart your agent, then try again.
-              </span>
-            )}
+            {test.phase === "timed-out" && <span style={small}>Nothing yet. Check the steps above, then try again.</span>}
           </div>
         </section>
 
-        {/* Connections */}
+        {/* Connected apps */}
         <section style={CARD} aria-labelledby="connect-list">
-          <h2 id="connect-list" style={{ ...EYEBROW, margin: "0 0 10px" }}>Your connected agents</h2>
-          {loadError ? <ErrorState message={loadError} onRetry={load} /> : tokens === null ? (
+          <div style={{ display: "flex", alignItems: "center", gap: 10, justifyContent: "space-between", flexWrap: "wrap", marginBottom: 10 }}>
+            <h2 id="connect-list" style={{ ...EYEBROW, margin: 0 }}>Connected apps</h2>
+            {isAdmin && (
+              <SegControl options={[{ value: "me", label: "Just me" }, { value: "all", label: "Everyone" }] as const}
+                value={everyone ? "all" : "me"} onChange={(v) => { setRows(null); setEveryone(v === "all") }} />
+            )}
+          </div>
+          {loadError ? <ErrorState message={loadError} onRetry={load} /> : rows === null ? (
             <div className="skeleton" style={{ height: 40 }} aria-busy="true" />
           ) : active.length === 0 ? (
-            <p style={{ fontSize: "var(--fs-small)", color: "var(--ink-500)", margin: 0 }}>None yet.</p>
+            <p style={{ ...small, margin: 0 }}>{everyone ? "Nobody in your workspace has connected an app yet." : "None yet."}</p>
           ) : (
             <ul style={{ listStyle: "none", margin: 0, padding: 0, display: "flex", flexDirection: "column" }}>
-              {active.map((t) => (
-                <li key={t.id} style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap", padding: "10px 0", borderTop: "1px solid var(--line-soft)" }}>
+              {active.map((c) => (
+                <li key={c.id} style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap", padding: "10px 0", borderTop: "1px solid var(--line-soft)" }}>
+                  <Plug size={15} style={{ color: "var(--ink-500)", flexShrink: 0 }} aria-hidden />
                   <div style={{ flex: "1 1 200px", minWidth: 0 }}>
-                    <div style={{ fontWeight: 600, fontSize: "var(--fs-body)", overflowWrap: "anywhere" }}>{t.label || "My agent"}</div>
+                    <div style={{ fontWeight: 600, fontSize: "var(--fs-body)", overflowWrap: "anywhere" }}>
+                      {c.name}{everyone && c.person ? <span style={{ fontWeight: 400, color: "var(--ink-500)" }}> · {c.mine ? "you" : c.person}</span> : null}
+                    </div>
                     <div style={{ fontSize: "var(--fs-micro)", color: "var(--ink-500)", marginTop: 2 }}>
-                      Made {timeAgo(t.created_at)} · {t.last_used_at ? `last used ${timeAgo(t.last_used_at)}` : "not used yet"}
+                      {c.kind === "key" ? "Key" : "Signed in"} · connected {timeAgo(c.created_at)} · {c.last_used_at ? `last used ${timeAgo(c.last_used_at)}` : "not used yet"}
                     </div>
                   </div>
-                  <Button variant="ghost" size="sm" onClick={() => void turnOff(t.id)}>
-                    {confirmOff === t.id ? "Click again to turn off" : "Turn off"}
+                  <Button variant="ghost" size="sm" onClick={() => void turnOff(c)}>
+                    {confirmOff === c.id ? "Click again to disconnect" : "Disconnect"}
                   </Button>
                 </li>
               ))}

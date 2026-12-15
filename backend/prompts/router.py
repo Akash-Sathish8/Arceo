@@ -257,6 +257,13 @@ def list_prompts(scope: Literal["all", "mine", "public"] = "all",
 def create_prompt(req: PromptWrite, user: dict = Depends(get_current_user)):
     _require_editor(user)
     _rate_limit(user)
+    return save_new_prompt(req, user)
+
+
+def save_new_prompt(req: PromptWrite, user: dict, with_matches: bool = True) -> dict:
+    """Store a new draft (only its author sees it until it's shared) with its warnings and
+    cost, the same way for the app's Save and an AI app's save_prompt (prompts/mcp_server).
+    The caller has already checked the role and the rate limit."""
     ai = ai_check.run_ai_check(req.body, req.tools, _org(user))
     cost, danger = _score(req.body, req.variables, req.tools, req.expected_output_tokens, _org(user),
                           dismissed=req.dismissed, ai=ai, preferred=req.model)
@@ -274,7 +281,7 @@ def create_prompt(req: PromptWrite, user: dict = Depends(get_current_user)):
             "created_at": ts, "updated_at": ts,
         })
     out = store.get_prompt(pid, _org(user))
-    out["matches"] = _save_matches(req, pid, user)
+    out["matches"] = _save_matches(req, pid, user) if with_matches else []
     return out
 
 

@@ -55,6 +55,8 @@ class AgentCaller:
     token_id: str
     user_id: str
     org_id: str
+    client_name: str = ""     # what the activity log calls it: the key's label, or the signed-in app's name
+    via: str = "key"          # "key" (ap_, pasted) or "oauth" (ao_, Sign in with Arceo)
 
 
 def generate() -> str:
@@ -137,7 +139,7 @@ def resolve(token: Optional[str]) -> tuple[Optional[AgentCaller], str]:
     try:
         with get_db() as conn:
             row = conn.execute(
-                "SELECT t.id, t.org_id, t.user_id, t.token_hash, t.revoked_at, t.last_used_at, "
+                "SELECT t.id, t.org_id, t.user_id, t.label, t.token_hash, t.revoked_at, t.last_used_at, "
                 "u.org_id AS user_org_id, u.disabled_at "
                 "FROM prompt_agent_tokens t JOIN users u ON u.id = t.user_id WHERE t.token_hash = %s",
                 (digest,),
@@ -153,7 +155,8 @@ def resolve(token: Optional[str]) -> tuple[Optional[AgentCaller], str]:
                              (store.now(), row["id"]))
     finally:
         db.current_org.reset(ctx)
-    return AgentCaller(token_id=row["id"], user_id=row["user_id"], org_id=row["org_id"]), ""
+    return AgentCaller(token_id=row["id"], user_id=row["user_id"], org_id=row["org_id"],
+                       client_name=row["label"] or DEFAULT_LABEL), ""
 
 
 def _stale(last_used_at: Optional[str]) -> bool:
