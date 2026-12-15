@@ -116,7 +116,7 @@ export default function PromptLibrary() {
     <div style={{ padding: PAGE_PAD, maxWidth: 1180 }}>
       <SimpleHeader
         title="Prompts"
-        line="Ready-made messages for your AI. Pick one, fill in the blanks, send it."
+        line="Ready-made messages for your AI. Pick one, give it your context, send it."
         // An empty library has its own big Add button below, so not a second one up here.
         action={canWrite && !empty && (
           <Button size="lg" data-tour="new-prompt" icon={<Plus size={16} />} onClick={() => navigate("/prompts/new")}>Add a prompt</Button>

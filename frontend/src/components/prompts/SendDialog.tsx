@@ -1,7 +1,7 @@
 /**
  * Send a prompt to an agent (docs/prompts-rework-plan.md §4).
  *
- *   1. Fill in the blanks (only when the prompt has any).
+ *   1. Give it your context (only when the prompt has any).
  *   2. Pick where it goes: Coding agents / App builders / Chat apps. The popular
  *      few show first; "More" opens the full list with a search box. "My
  *      connected agent" sits on top once the person has connected one.
@@ -287,7 +287,7 @@ export default function SendDialog({ prompt, signedIn, onClose, initialValues, s
     content = (
       <div>
         <p style={{ fontSize: "var(--fs-small)", color: "var(--ink-500)", margin: "0 0 14px" }}>
-          Type your own words in each box. Then pick your AI.
+          Give it your context in each box. Then pick your AI.
         </p>
         <BlankFields names={names} values={values} variables={prompt.variables}
           onChange={(n, v) => setValues((cur) => ({ ...cur, [n]: v }))} />
@@ -311,7 +311,7 @@ export default function SendDialog({ prompt, signedIn, onClose, initialValues, s
         {names.length > 0 && (
           <button type="button" onClick={() => setStep("fill")}
             style={{ display: "inline-flex", alignItems: "center", gap: 5, border: 0, background: "none", padding: 0, cursor: "pointer", font: "inherit", fontSize: "var(--fs-small)", color: "var(--ink-500)", marginBottom: 10 }}>
-            <ArrowLeft size={13} /> Back to the blanks{empty.length > 0 ? ` (${empty.length} still empty)` : ""}
+            <ArrowLeft size={13} /> Back to your context{empty.length > 0 ? ` (${empty.length} still empty)` : ""}
           </button>
         )}
         {connected && prompt.unsaved && !searching && (

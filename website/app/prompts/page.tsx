@@ -29,8 +29,8 @@ const STEPS = [
     ms: 4500,
   },
   {
-    title: "Fill in the blanks",
-    body: "Give it your context.",
+    title: "Give it your context",
+    body: "Add the details only you know.",
     scene: <FillScene />,
     ms: 4500,
   },

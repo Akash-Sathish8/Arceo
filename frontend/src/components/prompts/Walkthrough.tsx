@@ -31,13 +31,13 @@ export const WALKTHROUGHS: Record<WalkPage, WalkStep[]> = {
   library: [
     { title: "Hi! These are your team's prompts", body: "A prompt is a message you give an AI like ChatGPT or Claude. Using one takes three steps. Let's look." },
     { target: "search", missing: "skip", title: "Find one", body: "Type what you want to do, like “reply to a customer”." },
-    { target: "use", missing: "skip", title: "Open it", body: "Press Use. Then fill in the blanks and send it to your AI." },
+    { target: "use", missing: "skip", title: "Open it", body: "Press Use. Then give it your context and send it to your AI." },
     { target: "new-prompt", missing: "skip", title: "Add your own", body: "Something you ask the AI a lot? Save it here, so your team can use it too." },
     { target: "get-started", missing: "skip", title: "Bring your team in", body: "Add prompts, invite your team and connect your AI. This list ticks itself off." },
     { target: "help", missing: "center", title: "Stuck? Press Show me how", body: "It's always up here. It shows you around whichever page you're on." },
   ],
   prompt: [
-    { target: "blanks", missing: "skip", title: "Step 1: fill in the blanks", body: "Type your own words in each box. Like a name, or an email you got." },
+    { target: "blanks", missing: "skip", title: "Step 1: give it your context", body: "Type your own details in each box. Like a name, or an email you got." },
     { target: "send", missing: "skip", title: "Step 2: send it", body: "Press this and pick ChatGPT, Claude or Copy. The words go in for you." },
     { target: "preview", missing: "skip", title: "Want to check it first?", body: "Open this to see the whole message the AI will get." },
     { target: "owner", missing: "skip", title: "Change or share it", body: "Edit the words, share it with your team, or delete it." },

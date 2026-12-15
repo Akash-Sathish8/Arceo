@@ -124,7 +124,7 @@ export default function SendPrompt({ text: body, promptId, blanks }: { text: str
 
       {blanks.length > 0 && (
         <div className="mt-4 rounded-md bg-page p-3 ring-1 ring-border">
-          <div className="text-[14px] font-semibold text-ink">Add your own details</div>
+          <div className="text-[14px] font-semibold text-ink">Give it your context</div>
           <p className="mb-3 mt-1 text-[13px] leading-relaxed text-ink-3">
             They go into the prompt before it&apos;s sent. Leave one empty and it arrives as [its name], for you to fill in there.
           </p>
