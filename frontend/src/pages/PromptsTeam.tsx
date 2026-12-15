@@ -7,7 +7,8 @@
 
 import { useCallback, useEffect, useState } from "react"
 import { Copy, Link2, Users } from "lucide-react"
-import PageHeader from "@/components/shared/PageHeader"
+import { SimpleHeader } from "@/components/prompts/simple"
+import { useWalkthrough } from "@/components/prompts/Walkthrough"
 import ErrorState from "@/components/shared/ErrorState"
 import { toast } from "@/components/shared/Toast"
 import { Button } from "@/components/ui/Button"
@@ -67,6 +68,7 @@ export default function PromptsTeam() {
       .catch((e: Error) => setError(e.message))
   }, [])
   useEffect(() => { refresh(); if (community === null) loadWorkspace() }, [refresh, community, loadWorkspace])
+  useWalkthrough("team", { ready: me?.role === "admin" && members !== null })
 
   async function run(key: string, fn: () => Promise<unknown>) {
     setBusy(key)
@@ -92,7 +94,7 @@ export default function PromptsTeam() {
   if (me?.role !== "admin") {
     return (
       <div style={{ padding: PAGE_PAD }}>
-        <PageHeader title="Your team" />
+        <SimpleHeader title="Your team" />
         <ErrorState message="Only your company's admins can manage the team. Ask one of them for an invite link to share." />
       </div>
     )
@@ -103,19 +105,8 @@ export default function PromptsTeam() {
 
   return (
     <div style={{ padding: PAGE_PAD, maxWidth: 920 }}>
-      <PageHeader title="Your team" description="Who can use your company's prompts, and how new people get in." />
+      <SimpleHeader title="Your team" line="Invite people so they can use your team's prompts too." />
       {error && <ErrorState message={error} onRetry={refresh} />}
-
-      <section style={{ ...CARD, padding: "18px 20px", marginBottom: 16 }}>
-        <h2 style={H2}>Company name</h2>
-        <p style={P}>People see it when they open your invite links: "Join {savedName || "your company"} on Arceo Prompts".</p>
-        <form onSubmit={(e) => { e.preventDefault(); if (company?.trim()) void run("name", async () => { const r = await renameCompany(company); setCompany(r.name); setSavedName(r.name); toast("Saved") }) }}
-          style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 12 }}>
-          <input aria-label="Company name" value={company ?? ""} maxLength={80} onChange={(e) => setCompany(e.target.value)}
-            style={{ ...FIELD, flex: "1 1 220px", maxWidth: 360 }} />
-          <Button type="submit" variant="secondary" loading={busy === "name"} disabled={!company?.trim() || company.trim() === savedName}>Save</Button>
-        </form>
-      </section>
 
       <section style={{ ...CARD, padding: "18px 20px", marginBottom: 16 }} data-tour="invite">
         <h2 style={H2}><Link2 size={16} /> Invite people</h2>
@@ -129,7 +120,7 @@ export default function PromptsTeam() {
             <option value="editor">Editor: use, write and share prompts</option>
             <option value="viewer">Viewer: find and use prompts</option>
           </select>
-          <Button loading={busy === "link"} onClick={makeLink}>Make an invite link</Button>
+          <Button size="lg" loading={busy === "link"} onClick={makeLink}>Make an invite link</Button>
         </div>
         {fresh && <FreshLink url={fresh} note="Copied. You won't see this link again here: make a new one any time." />}
         {live.length > 0 && (
@@ -151,7 +142,7 @@ export default function PromptsTeam() {
         )}
       </section>
 
-      <section style={{ ...CARD, padding: "18px 20px", marginBottom: 16 }}>
+      <section style={{ ...CARD, padding: "18px 20px", marginBottom: 16 }} data-tour="people">
         <h2 style={H2}><Users size={16} /> People {members && <span style={{ color: "var(--ink-400)", fontWeight: 400 }}>{active.length}</span>}</h2>
         <p style={P}>Forgot a password? Make them a reset link: it works once, for a day.</p>
         {members === null && !error && <div className="skeleton" style={{ height: 80, borderRadius: 8, marginTop: 12 }} />}
@@ -195,7 +186,21 @@ export default function PromptsTeam() {
         )}
       </section>
 
-      <section style={{ ...CARD, padding: "18px 20px" }}>
+      <details style={{ ...CARD, padding: "16px 20px" }}>
+        <summary style={{ cursor: "pointer", fontSize: 15, fontWeight: 500, color: "var(--ink-700)" }}>Company settings</summary>
+        <div style={{ marginTop: 14 }}>
+      <div>
+        <h2 style={H2}>Company name</h2>
+        <p style={P}>People see it when they open your invite links: "Join {savedName || "your company"} on Arceo Prompts".</p>
+        <form onSubmit={(e) => { e.preventDefault(); if (company?.trim()) void run("name", async () => { const r = await renameCompany(company); setCompany(r.name); setSavedName(r.name); toast("Saved") }) }}
+          style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 12 }}>
+          <input aria-label="Company name" value={company ?? ""} maxLength={80} onChange={(e) => setCompany(e.target.value)}
+            style={{ ...FIELD, flex: "1 1 220px", maxWidth: 360 }} />
+          <Button type="submit" variant="secondary" loading={busy === "name"} disabled={!company?.trim() || company.trim() === savedName}>Save</Button>
+        </form>
+      </div>
+
+      <div style={{ marginTop: 20 }}>
         <h2 style={H2}>Sharing outside your company</h2>
         <label style={{ display: "flex", gap: 12, alignItems: "flex-start", marginTop: 8, cursor: "pointer" }}>
           <input type="checkbox" role="switch" checked={!!community} disabled={community === null}
@@ -206,13 +211,15 @@ export default function PromptsTeam() {
             Turning it off puts anything already shared outside back to team-only.
           </span>
         </label>
-      </section>
+      </div>
+        </div>
+      </details>
     </div>
   )
 }
 
-const H2: React.CSSProperties = { display: "flex", alignItems: "center", gap: 8, fontSize: "var(--fs-title)", fontWeight: 600, margin: 0, color: "var(--ink-900)" }
-const P: React.CSSProperties = { fontSize: "var(--fs-small)", color: "var(--ink-500)", lineHeight: 1.5, margin: "6px 0 0" }
+const H2: React.CSSProperties = { display: "flex", alignItems: "center", gap: 8, fontSize: 18, fontWeight: 600, margin: 0, color: "var(--ink-900)" }
+const P: React.CSSProperties = { fontSize: 15, color: "var(--ink-500)", lineHeight: 1.5, margin: "6px 0 0" }
 const ROW: React.CSSProperties = {
   display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", padding: "10px 0", borderBottom: "1px solid var(--line)", fontSize: "var(--fs-body)",
 }

@@ -70,7 +70,8 @@ export const GROUP_LABEL: Record<TargetGroup, string> = {
   chat: "Chat apps",
 }
 
-export const GROUP_ORDER: readonly TargetGroup[] = ["coding", "builder", "chat"]
+// Chat apps first: most people using Prompts talk to ChatGPT or Claude, not a coding tool.
+export const GROUP_ORDER: readonly TargetGroup[] = ["chat", "builder", "coding"]
 
 /** Longest link we open when a target doesn't say otherwise. Most web servers
  *  refuse request lines past 8 KB. */

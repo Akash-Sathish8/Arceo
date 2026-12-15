@@ -15,7 +15,8 @@
 
 import { useCallback, useEffect, useRef, useState } from "react"
 import { Check, Copy, ExternalLink, KeyRound, Plug, Send } from "lucide-react"
-import PageHeader from "@/components/shared/PageHeader"
+import { SimpleHeader, StepCard } from "@/components/prompts/simple"
+import { useWalkthrough } from "@/components/prompts/Walkthrough"
 import ErrorState from "@/components/shared/ErrorState"
 import { toast } from "@/components/shared/Toast"
 import { Button } from "@/components/ui/Button"
@@ -136,6 +137,7 @@ export default function PromptsConnect() {
   const url = mcpUrl()
   const isAdmin = (getUser()?.role ?? "") === "admin"
   const [tab, setTab] = useState<AppTab>("claude")
+  useWalkthrough("connect")
   const [everyone, setEveryone] = useState(false)
   const [rows, setRows] = useState<Connection[] | null>(null)
   const [loadError, setLoadError] = useState<string | null>(null)
@@ -217,37 +219,34 @@ export default function PromptsConnect() {
 
   return (
     <div style={{ padding: PAGE_PAD, maxWidth: 920 }}>
-      <PageHeader
-        title="Connect an AI app"
-        description="Use your team's prompts inside Claude, ChatGPT, Copilot or a coding tool. Paste one address, click Allow, done."
+      <SimpleHeader
+        title="Connect your AI"
+        line="Then you can ask Claude or ChatGPT for your team's prompts, right where you chat. You do this once."
       />
 
-      <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
-        {/* The address + per-app steps */}
-        <section style={CARD} aria-labelledby="connect-address">
-          <h2 id="connect-address" style={{ fontSize: "var(--fs-title)", fontWeight: 600, margin: "0 0 4px" }}>Your Arceo address</h2>
-          <p style={{ ...small, margin: "0 0 10px" }}>Paste it into your AI app. It asks you to sign in to Arceo and click Allow.</p>
+      <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+        <StepCard n={1} tour="address" title="Copy this address" hint="Your AI app needs it once.">
           <div style={{ maxWidth: 560 }}><CopyLine text={url} label="Copy the address" /></div>
+        </StepCard>
 
-          <div style={{ marginTop: 18 }}>
-            <SegControl options={APP_TABS} value={tab} onChange={setTab} />
-          </div>
+        <StepCard n={2} tour="apps" title="Pick your AI app and follow the steps" hint="At the end, an Arceo page opens. Press Allow.">
+          <SegControl options={APP_TABS} value={tab} onChange={setTab} />
           <ol style={{ margin: "14px 0 0", paddingLeft: 20, display: "flex", flexDirection: "column", gap: 8 }}>
             {steps(tab).map((t) => (
-              <li key={t} style={{ fontSize: "var(--fs-body)", color: "var(--ink-800)", lineHeight: 1.5, overflowWrap: "anywhere" }}>{t}</li>
+              <li key={t} style={{ fontSize: 16, color: "var(--ink-800)", lineHeight: 1.5, overflowWrap: "anywhere" }}>{t}</li>
             ))}
           </ol>
 
           {(tab === "claude" || tab === "chatgpt") && (
-            <div style={{ marginTop: 14, borderTop: "1px solid var(--line-soft)", paddingTop: 12 }}>
-              <h3 style={{ fontSize: "var(--fs-body)", fontWeight: 600, margin: "0 0 4px", color: "var(--ink-900)" }}>Set it up for your whole company</h3>
+            <details style={{ marginTop: 14, borderTop: "1px solid var(--line-soft)", paddingTop: 12 }}>
+              <summary style={{ cursor: "pointer", fontSize: 15, fontWeight: 500, color: "var(--ink-700)" }}>Setting it up for your whole company?</summary>
               <p style={{ ...small, margin: 0, lineHeight: 1.5 }}>
                 {tab === "claude"
                   ? "On Claude Team or Enterprise, an owner adds Arceo once: Organization settings, then Connectors, then Add a custom connector with this address. Everyone else then finds Arceo under Connectors and clicks Connect."
                   : "On ChatGPT Business or Enterprise, a workspace admin adds Arceo once from the Admin Console (Apps or Plugins) with this address, and publishes it to the workspace. Everyone else then connects it."}
                 {" "}Each person signs in with the Arceo account they joined your team with, so they see your team's prompts.
               </p>
-            </div>
+            </details>
           )}
 
           {tab === "coding" && (
@@ -294,19 +293,14 @@ export default function PromptsConnect() {
               )}
             </div>
           )}
-        </section>
+        </StepCard>
 
-        {/* Try saying */}
-        <section style={CARD} aria-labelledby="connect-try">
-          <h2 id="connect-try" style={{ fontSize: "var(--fs-title)", fontWeight: 600, margin: "0 0 4px" }}>Then try saying</h2>
-          <p style={{ ...small, margin: "0 0 10px" }}>
-            Your AI app finds and fills in your team's prompts, and asks before saving anything. New prompts are saved as drafts only you can see.
-          </p>
+        <StepCard n={3} tour="try" title="Try it" hint="Say one of these to your AI app. It finds your team's prompts and asks before saving anything.">
           <div style={{ display: "flex", flexDirection: "column", gap: 8, maxWidth: 560 }}>
             {TRY_SAYING.map((t) => <CopyLine key={t} text={t} label={`Copy: ${t}`} />)}
           </div>
           <p style={{ ...small, margin: "14px 0 8px" }}>
-            The last one runs a prompt you sent from Arceo with Send to… → My AI app. Check it works:
+            The last one runs a prompt you sent from Arceo with Send it, then My AI app. Check it works:
           </p>
           <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }} role="status" aria-live="polite">
             <Button variant="secondary" icon={<Send size={14} />} disabled={!mineActive.length || test.phase === "waiting"}
@@ -322,7 +316,7 @@ export default function PromptsConnect() {
             )}
             {test.phase === "timed-out" && <span style={small}>Nothing yet. Check the steps above, then try again.</span>}
           </div>
-        </section>
+        </StepCard>
 
         {/* Connected apps */}
         <section style={CARD} aria-labelledby="connect-list">

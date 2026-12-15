@@ -33,6 +33,7 @@ import {
   Home,
   Layers,
   Plug,
+  Plus,
   Users,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
@@ -40,6 +41,7 @@ import LogoMark, { ArceoWordmark } from "@/components/shared/LogoMark";
 import { apiFetch, isLoggedIn, getUser, logout } from "@/lib/api";
 import { deriveOrgName } from "@/lib/orgName";
 import { useSidebarStore } from "@/store/sidebar";
+import { usePromptsMode } from "@/store/workspace";
 
 const MORE = "More tools";
 
@@ -66,9 +68,12 @@ export default function Sidebar({ drawer = false }: { drawer?: boolean }): React
   const user = getUser() as { email?: string } | null;
   const orgName = deriveOrgName(user?.email);
   const initial = (user?.email?.[0] ?? "A").toUpperCase();
+  // The simple Prompts app shows only what a Prompts customer uses.
+  const prompts = usePromptsMode();
+  const role = getUser()?.role;
 
   useEffect(() => {
-    if (!isLoggedIn()) return;
+    if (!isLoggedIn() || prompts) return;
 
     async function fetchPending() {
       if (document.hidden) return;
@@ -97,9 +102,16 @@ export default function Sidebar({ drawer = false }: { drawer?: boolean }): React
     };
   }, []);
 
+  // Prompts app: four big plain items and nothing else.
+  const promptsItems: NavItem[] = [
+    { id: "prompts", label: "Prompts", to: "/prompts", Icon: ScrollText, group: null },
+    ...(role !== "viewer" ? [{ id: "prompt-new", label: "Add a prompt", to: "/prompts/new", Icon: Plus, group: null } as NavItem] : []),
+    { id: "prompt-connect", label: "Connect your AI", to: "/prompts/connect", Icon: Plug, group: null },
+    ...(role === "admin" ? [{ id: "prompt-team", label: "Your team", to: "/prompts/team", Icon: Users, group: null } as NavItem] : []),
+  ];
   // Three areas, each named for the job it does, in words that need no
   // background in software. Builder tools sit under "More tools", closed by default.
-  const navItems: NavItem[] = [
+  const navItems: NavItem[] = prompts ? promptsItems : [
     { id: "home",      label: "Home",                to: "/",                 Icon: Home,         group: null },
     { id: "prompts",   label: "Prompt library",      to: "/prompts",          Icon: ScrollText,   group: "Prompts" },
     { id: "prompt-workflows", label: "Multi-step prompts", to: "/prompt-workflows", Icon: Layers, group: "Prompts" },
@@ -193,7 +205,7 @@ export default function Sidebar({ drawer = false }: { drawer?: boolean }): React
                 to={item.to}
                 end={item.to === "/"}
                 // /prompts/connect and /prompts/team are their own items: don't also light up Library there.
-                className={({ isActive }) => linkClass({ isActive: isActive && !(item.id === "prompts" && /^\/prompts\/(connect|team)/.test(pathname)) })}
+                className={({ isActive }) => linkClass({ isActive: isActive && !(item.id === "prompts" && /^\/prompts\/(connect|team|new)/.test(pathname)) })}
                 title={collapsed ? item.label : undefined}
                 data-tour={item.id === "prompt-connect" ? "connect" : undefined}
               >
