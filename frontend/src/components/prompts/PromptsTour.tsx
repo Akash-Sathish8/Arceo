@@ -11,7 +11,9 @@
  *   connect     "Connect an AI app" in the sidebar (components/layout/Sidebar.tsx)
  * A hook that isn't on screen (the sidebar on a phone) shows its step in the
  * middle of the screen instead; a step about something that isn't there at all
- * (no prompts yet, or a viewer who can't add them) is left out.
+ * (no prompts yet, or a viewer who can't add them) is left out. Every company
+ * starts with an empty library, so the usual first tour is welcome, New
+ * prompt, Connect, ending on "Add your first prompt".
  */
 import { driver, type DriveStep } from "driver.js"
 import "driver.js/dist/driver.css"
@@ -22,6 +24,8 @@ export interface TourStepSpec {
   target?: TourTarget
   /** When the target isn't visible: show the step centered, or leave it out. */
   missing?: "center" | "skip"
+  /** Only worth showing once the library has prompts in it (search an empty list?). */
+  needsPrompts?: boolean
   title: string
   body: string
 }
@@ -35,6 +39,7 @@ export const TOUR_STEPS: TourStepSpec[] = [
     target: "search", missing: "skip",
     title: "Find one",
     body: "Say what you want to do, like “reply to an upset customer”.",
+    needsPrompts: true,
   },
   {
     target: "send", missing: "skip",
@@ -72,7 +77,9 @@ function safeStorage(): Storage | undefined {
 /** The steps to show, given which hooks are on screen right now. */
 export function planTour(visible: (t: TourTarget) => Element | null): { spec: TourStepSpec; el: Element | null }[] {
   const out: { spec: TourStepSpec; el: Element | null }[] = []
+  const hasPrompts = !!visible("send")   // the first card's Send button
   for (const spec of TOUR_STEPS) {
+    if (spec.needsPrompts && !hasPrompts) continue
     const el = spec.target ? visible(spec.target) : null
     if (spec.target && !el && spec.missing === "skip") continue
     out.push({ spec, el })
@@ -91,7 +98,7 @@ function visibleTarget(t: TourTarget): Element | null {
  * Start the tour now. `onFinish` runs when they press the last step's button
  * ("Try one now"), not when they skip or close it.
  */
-export function startPromptsTour({ userId, onFinish }: { userId?: string; onFinish?: () => void }): () => void {
+export function startPromptsTour({ userId, onFinish, doneLabel = "Try one now" }: { userId?: string; onFinish?: () => void; doneLabel?: string }): () => void {
   const plan = planTour(visibleTarget)
   const reduce = typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches
   let finished = false
@@ -117,7 +124,7 @@ export function startPromptsTour({ userId, onFinish }: { userId?: string; onFini
     showButtons: ["next", "previous", "close"],
     nextBtnText: "Next",
     prevBtnText: "Back",
-    doneBtnText: "Try one now",
+    doneBtnText: doneLabel,
     popoverClass: "arceo-tour",
     overlayColor: "#09090B",
     overlayOpacity: 0.45,

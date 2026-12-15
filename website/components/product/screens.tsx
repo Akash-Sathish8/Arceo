@@ -1,7 +1,7 @@
 import { AlertTriangle, ArrowRight, Plus, Search, Send } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { cn } from "@/lib/utils";
-import { AGENTS, CHAIN, FLEET, FORECAST, PROMPTS, PROMPT_COUNT, PROMPT_WARNING, SEND_TO, band, type Band } from "@/lib/demo";
+import { AGENTS, CHAIN, FLEET, FORECAST, PROMPTS, PROMPT_WARNING, SEND_TO, band, type Band } from "@/lib/demo";
 
 /* Three screens of the product, rebuilt from its own labels and layout:
    Agents (frontend/src/pages/Authority.tsx), the Prompts library
@@ -150,7 +150,7 @@ export function EfficiencyScreen() {
     <div className="flex h-full flex-col">
       <PageHead
         title="Prompts"
-        sub="Ready-made prompts for everyday work. Send one to your AI with the text already typed in."
+        sub="Your team's prompts for everyday work. Send one to your AI with the text already typed in."
         actions={<><FakeButton>Connect your agent</FakeButton><FakeButton primary><Plus className="size-3.5" />New prompt</FakeButton></>}
       />
       <div className="mb-3 flex h-9 items-center gap-2 rounded-lg border bg-white px-3 text-[13px] text-ink-4">
@@ -163,7 +163,7 @@ export function EfficiencyScreen() {
             <span key={f} className={cn("rounded-md px-2.5 py-1", i === 0 ? "bg-white font-medium text-ink shadow-xs ring-1 ring-border" : "text-ink-3")}>{f}</span>
           ))}
         </div>
-        <span className="num text-ink-3">{PROMPT_COUNT} prompts</span>
+        <span className="num text-ink-3">{PROMPTS.length} prompts</span>
       </div>
 
       <div className="grid min-h-0 flex-1 content-start gap-3 sm:grid-cols-2">

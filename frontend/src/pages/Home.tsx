@@ -54,7 +54,7 @@ export default function Home() {
       id: "prompts",
       title: "Prompts",
       Icon: ScrollText,
-      promise: "Get better answers from AI. Pick a ready-made prompt, fill in the blanks, and send it to the AI app you already use.",
+      promise: "Get better answers from AI. Save the prompts your team uses, fill in the blanks, and send them to the AI app you already use.",
       stat: null,
       links: [
         { label: "Browse prompts", to: "/prompts" },

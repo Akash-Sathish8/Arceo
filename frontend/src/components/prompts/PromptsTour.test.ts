@@ -40,10 +40,16 @@ describe("first-time Prompts tour", () => {
     expect(plan.map((p) => p.spec.target ?? "welcome")).toEqual(["welcome", "search", "send", "new-prompt", "connect"])
   })
 
-  it("leaves out Send with no prompts and New prompt for a viewer, and centers the sidebar step on phones", () => {
-    const present = new Set<TourTarget>(["search"])
+  it("an empty library skips search and Send, keeps New prompt", () => {
+    const present = new Set<TourTarget>(["search", "new-prompt", "connect"])
     const plan = planTour((t) => (present.has(t) ? ({} as Element) : null))
-    expect(plan.map((p) => p.spec.target ?? "welcome")).toEqual(["welcome", "search", "connect"])
+    expect(plan.map((p) => p.spec.target ?? "welcome")).toEqual(["welcome", "new-prompt", "connect"])
+  })
+
+  it("leaves out New prompt for a viewer, and centers the sidebar step on phones", () => {
+    const present = new Set<TourTarget>(["search", "send"])
+    const plan = planTour((t) => (present.has(t) ? ({} as Element) : null))
+    expect(plan.map((p) => p.spec.target ?? "welcome")).toEqual(["welcome", "search", "send", "connect"])
     expect(plan[plan.length - 1].el).toBeNull()   // shown centered
   })
 

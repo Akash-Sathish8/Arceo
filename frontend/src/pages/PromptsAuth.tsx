@@ -67,11 +67,11 @@ export default function PromptsAuth() {
           <span style={{ fontSize: "var(--fs-small)", color: "var(--ink-400)", marginLeft: 4 }}>Prompts</span>
         </div>
         <h1 style={{ fontSize: "var(--fs-page)", fontWeight: 600, color: "var(--ink-900)", lineHeight: 1.25 }}>
-          {mode === "signup" ? "Ready-made prompts for your AI, one click away" : "Welcome back"}
+          {mode === "signup" ? "Your team's AI prompts, one click away" : "Welcome back"}
         </h1>
         <p style={{ fontSize: "var(--fs-small)", color: "var(--ink-500)", marginTop: 8, lineHeight: 1.5 }}>
           {mode === "signup"
-            ? "Free to start. Pick a prompt, fill in the blanks, and send it to ChatGPT, Claude or any AI app you use."
+            ? "Free to start. Save the prompts your team uses, fill in the blanks, and send them to ChatGPT, Claude or any AI app."
             : "Sign in to your prompt library."}
         </p>
         {error && (

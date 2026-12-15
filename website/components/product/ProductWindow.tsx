@@ -28,7 +28,7 @@ const VIEWS: { id: View; label: string; caption: string; crumb: string[]; nav: s
     id: "efficiency",
     label: "Efficiency",
     caption:
-      "319 ready-made prompts for everyday work. One click sends a prompt to Claude Code, ChatGPT, Cursor or Lovable with the text already typed in.",
+      "Your team's prompts for everyday work, in one place. One click sends a prompt to Claude Code, ChatGPT, Cursor or Lovable with the text already typed in.",
     crumb: ["Prompts", "Library"],
     nav: "library",
   },

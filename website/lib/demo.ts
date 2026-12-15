@@ -72,14 +72,14 @@ export const FORECAST = {
   ],
 };
 
-/** Titles straight from the starter library (backend/prompts/seed/*.yaml). */
+/** Example prompts for the product window (titles from the old starter set,
+ *  backend/prompts/seed/*.yaml). Illustrations of a team's library: customers
+ *  start empty, so never put a library size next to these. */
 export const PROMPTS = [
   { title: "Catch someone up on a long email thread", category: "Email & messages", cost: "$0.010 each time" },
   { title: "Fix this error message", category: "Fix & debug", cost: "$0.021 each time" },
   { title: "Landing page for my idea", category: "Build something", cost: "$0.046 each time" },
   { title: "Make every page feel good on a phone", category: "Look & feel", cost: "$0.034 each time" },
 ];
-
-export const PROMPT_COUNT = 319;
 
 export const SEND_TO = ["Claude Code", "ChatGPT", "Cursor", "Lovable", "Replit"];
