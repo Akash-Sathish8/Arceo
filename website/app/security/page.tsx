@@ -1,10 +1,8 @@
 import type { Metadata } from "next";
-import Link from "next/link";
 import Navbar from "@/components/Navbar";
 import Footer from "@/components/Footer";
 import Explainer from "@/components/explainer/Explainer";
 import { GateScene, HandoffScene, ScoreScene, TestScene } from "@/components/security/scenes";
-import { Button } from "@/components/ui/button";
 
 /* Security = gating agents and securing workflows: each agent's blast radius,
    gates on its risky actions, checks on the handoffs between agents, and a
@@ -90,15 +88,6 @@ export default function SecurityPage() {
               ))}
             </dl>
           </div>
-        </section>
-
-        <section className="container-site flex flex-col gap-5 py-14 sm:flex-row sm:items-center sm:justify-between sm:py-16">
-          <p className="max-w-[560px] text-[18px] leading-relaxed text-ink">
-            We send the full July 2026 review to anyone evaluating Arceo.
-          </p>
-          <Button asChild className="h-11 w-fit px-5 text-[15px]">
-            <Link href="/book-demo">Ask for the report</Link>
-          </Button>
         </section>
       </main>
       <Footer />
