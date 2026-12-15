@@ -42,7 +42,7 @@ const STEPS = [
   },
   {
     title: "Send it",
-    body: "Pick Claude, ChatGPT, Cursor or one of 44 other apps. The app opens with your prompt typed in. You press Enter.",
+    body: "Pick your preferred agent, Arceo does the rest.",
     scene: <SendScene />,
     ms: 5500,
   },
