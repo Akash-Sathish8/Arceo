@@ -23,13 +23,29 @@ depends_on = None
 
 # organizations is itself under RLS (a company sees only its own row), so the
 # policy can't read another company's switch directly. This function reads it in
-# the system context (a function-scoped SET, restored on return) and returns only
-# the boolean.
-_FN = (
-    "CREATE OR REPLACE FUNCTION arceo_org_shares_outside(oid text) RETURNS boolean "
-    "LANGUAGE sql STABLE SET app.current_org = 'system' AS "
-    "$$ SELECT COALESCE((SELECT community_sharing FROM organizations WHERE id = oid), false) $$"
-)
+# the system context and returns only the boolean. A function-level
+# "SET app.current_org" is refused on Neon (a non-superuser can't attach a
+# custom setting to a function), so it switches with set_config(..., true) and
+# switches straight back. An unset context already sees every row, so it's left
+# alone; if the read fails the transaction aborts, so nothing leaks.
+_FN = """
+CREATE OR REPLACE FUNCTION arceo_org_shares_outside(oid text) RETURNS boolean
+LANGUAGE plpgsql VOLATILE AS $fn$
+DECLARE
+  prev text := current_setting('app.current_org', true);
+  on_ boolean;
+BEGIN
+  IF prev IS NOT NULL THEN
+    PERFORM set_config('app.current_org', 'system', true);
+  END IF;
+  SELECT community_sharing INTO on_ FROM organizations WHERE id = oid;
+  IF prev IS NOT NULL THEN
+    PERFORM set_config('app.current_org', prev, true);
+  END IF;
+  RETURN COALESCE(on_, false);
+END
+$fn$
+"""
 _BATTLE_SHARED = (
     "arceo_org_shares_outside(battles.org_id) "
     "AND arceo_org_shares_outside(current_setting('app.current_org', true))"
