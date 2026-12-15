@@ -3,12 +3,12 @@ import Link from "next/link";
 import Navbar from "@/components/Navbar";
 import Footer from "@/components/Footer";
 import Explainer from "@/components/explainer/Explainer";
-import { ActionsScene, ChainScene, RulesScene, ScoreScene } from "@/components/security/scenes";
+import { GateScene, HandoffScene, ScoreScene, TestScene } from "@/components/security/scenes";
 import { Button } from "@/components/ui/button";
 
-/* Security = an agent's blast radius: what it can do, how bad that could get,
-   which actions are dangerous together, and the rules that stop them (sources
-   in components/security/scenes.tsx). How Arceo handles its own customers'
+/* Security = gating agents and securing workflows: each agent's blast radius,
+   gates on its risky actions, checks on the handoffs between agents, and a
+   test run of the whole workflow (sources in components/security/scenes.tsx). How Arceo handles its own customers'
    data is the short list underneath. Every line there is checked against the code:
    - SDK capture: sdk/arceo/_capture.py report_llm_call (model, roles, tool names, usage; no content)
    - audit chain: backend/db.py audit_entry_hash, alembic 0007 append-only
@@ -20,33 +20,33 @@ import { Button } from "@/components/ui/button";
 export const metadata: Metadata = {
   title: "Security",
   description:
-    "Arceo lists every action your AI agent can take, scores its blast radius, finds the actions that are dangerous together, and blocks them or makes them wait for a person.",
+    "Arceo puts a gate in front of every risky action your AI agents take, checks each handoff between agents, and tests the whole workflow before it goes live.",
   alternates: { canonical: "/security" },
 };
 
 const STEPS = [
   {
-    title: "See everything it can do",
-    body: "Connect your agent and Arceo lists every action it can take, and what each one puts at risk.",
-    scene: <ActionsScene />,
-    ms: 5000,
-  },
-  {
-    title: "Get its blast radius",
-    body: "Arceo scores the worst your agent could do, from 0 to 100. Actions that can't be undone count double.",
+    title: "Know each agent's blast radius",
+    body: "Arceo lists every action your agent can take and scores the worst it could do, from 0 to 100.",
     scene: <ScoreScene />,
     ms: 5000,
   },
   {
-    title: "Catch dangerous chains",
-    body: "Arceo flags actions that are dangerous in order, like reading customer data and then emailing it out.",
-    scene: <ChainScene />,
-    ms: 5000,
+    title: "Gate the risky actions",
+    body: "Block an action, make it wait for a person's OK, or allow it only under a limit, like refunds up to $100.",
+    scene: <GateScene />,
+    ms: 6000,
   },
   {
-    title: "Set the rules",
-    body: "Block an action or make it wait for a person's OK. Arceo enforces the rule while your agent runs.",
-    scene: <RulesScene />,
+    title: "Secure the handoffs",
+    body: "When one agent passes work to another, Arceo checks the pair. If one reads customer data and the next emails it out, Arceo flags it.",
+    scene: <HandoffScene />,
+    ms: 6500,
+  },
+  {
+    title: "Test the whole workflow",
+    body: "Run the workflow in a test before it goes live. Arceo shows the risky permissions no agent used, so you can take them away.",
+    scene: <TestScene />,
     ms: 6000,
   },
 ];
@@ -67,15 +67,15 @@ export default function SecurityPage() {
       <main>
         <section className="container-site pt-14 pb-10 sm:pt-20 sm:pb-12">
           <h1 className="max-w-[20ch] text-balance text-[36px] font-semibold leading-[1.08] tracking-[-0.03em] text-ink sm:text-[48px]">
-            Know every agent&apos;s blast radius.
+            Gate every agent. Secure every workflow.
           </h1>
           <p className="mt-5 max-w-[540px] text-[17px] leading-relaxed text-ink-2">
-            Arceo maps what your agent can do and stops the actions that could hurt you.
+            Arceo checks every action and every handoff between agents, and stops the ones that could hurt you.
           </p>
         </section>
 
         <section className="container-site pb-16 sm:pb-24">
-          <Explainer steps={STEPS} label="How Arceo finds and limits an agent's blast radius, in four steps" />
+          <Explainer steps={STEPS} label="How Arceo gates agents and secures workflows, in four steps" />
         </section>
 
         <section aria-labelledby="data" className="border-t bg-white">
