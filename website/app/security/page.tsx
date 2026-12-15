@@ -5,6 +5,7 @@ import Footer from "@/components/Footer";
 import Explainer from "@/components/explainer/Explainer";
 import { CompaniesScene, ConversationScene, HistoryScene, KeysScene } from "@/components/security/scenes";
 import { Button } from "@/components/ui/button";
+import Needs from "@/components/Needs";
 
 /* Every line here is checked against the code (sources in
    components/security/scenes.tsx), plus:
@@ -16,42 +17,50 @@ import { Button } from "@/components/ui/button";
 export const metadata: Metadata = {
   title: "Security",
   description:
-    "How Arceo handles your data: your conversations stay with you, history can't be quietly changed, companies are kept apart by the database, and every key gets its own lock.",
+    "Your messages go only to your AI provider. Arceo keeps a history no one can quietly change, keeps each company's data apart in the database, and encrypts every key you store with its own key.",
   alternates: { canonical: "/security" },
 };
 
 const STEPS = [
   {
-    title: "Your conversations stay with you",
+    title: "Your messages go to your AI provider",
     body: (
       <>
-        Arceo&apos;s SDK reports which model ran, how much it used and which tools it called. The messages themselves go
-        only to your AI provider. If you send calls through Arceo&apos;s proxy instead, it sees the full request and keeps
-        it in a separate table you can clear.
+        By default, Arceo gets only the model, the usage and the tools your agent called. If you send calls through Arceo, it
+        keeps the full request in a separate table you can clear.
       </>
     ),
     scene: <ConversationScene />,
     ms: 6500,
   },
   {
-    title: "Nobody can quietly change the history",
-    body: "Every change in Arceo is written down, and each entry is sealed to the one before it. Edit or remove an old entry and the check fails from that point on. The database also refuses edits and deletes outright.",
+    title: "No one can quietly change the history",
+    body: "Arceo records every change and links each entry to the one before. Change an old entry and the check fails from there on. The database also refuses edits and deletes.",
     scene: <HistoryScene />,
     ms: 6500,
   },
   {
-    title: "Companies are kept apart by the database",
-    body: "Postgres itself filters every query down to your company. Even a query that forgets to ask for one company can't return another's rows.",
+    title: "Other companies can't see your data",
+    body: "The database limits every query to your company. A query that forgets to ask still can't return another company's rows.",
     scene: <CompaniesScene />,
     ms: 5500,
   },
   {
-    title: "Every key you add gets its own lock",
-    body: "Each key, for Stripe, Anthropic or anything else, is encrypted with its own key (AES-256-GCM). Those are locked by a master key kept outside the database. Your Arceo password is stored as a bcrypt hash.",
+    title: "Every key you store has its own lock",
+    body: "Arceo encrypts each key you add, for Stripe, Anthropic or anything else, with a key of its own. A master key kept outside the database locks those.",
     scene: <KeysScene />,
     ms: 5500,
   },
 ];
+
+const NEEDS = ["Nothing. All of this is on from the start."];
+
+const DETAILS = [
+  ["Encryption", "AES-256-GCM, with a separate key for each stored secret. Passwords are bcrypt hashes."],
+  ["Hosting", "Vercel, with data in Postgres on Neon. Or run Arceo on your own servers from our Docker image."],
+  ["Sent prompts", "Kept up to 24 hours, handed over once, and deleted a week after they expire."],
+  ["Last review", "July 2026. No critical issues. We fixed all four high-severity findings within days."],
+] as const;
 
 export default function SecurityPage() {
   return (
@@ -59,43 +68,29 @@ export default function SecurityPage() {
       <Navbar />
       <main>
         <section className="container-site pt-14 pb-10 sm:pt-20 sm:pb-12">
-          <h1 className="max-w-[18ch] text-balance text-[40px] font-semibold leading-[1.03] tracking-[-0.035em] text-ink sm:text-[56px]">
+          <h1 className="max-w-[20ch] text-balance text-[36px] font-semibold leading-[1.08] tracking-[-0.03em] text-ink sm:text-[48px]">
             How Arceo keeps your data safe.
           </h1>
           <p className="mt-5 max-w-[540px] text-[17px] leading-relaxed text-ink-2">
-            Four things worth knowing before you connect an agent.
+            Arceo collects as little as it can and locks up what it keeps.
           </p>
+          <Needs items={NEEDS} />
         </section>
 
         <section className="container-site pb-16 sm:pb-24">
           <Explainer steps={STEPS} label="How Arceo keeps your data safe, in four parts" />
         </section>
 
-        <section aria-labelledby="rest" className="border-t bg-white">
+        <section aria-labelledby="details" className="border-t bg-white">
           <div className="container-site grid gap-8 py-14 sm:py-16 lg:grid-cols-[minmax(0,4fr)_minmax(0,7fr)] lg:gap-14">
-            <h2 id="rest" className="text-[22px] font-semibold tracking-[-0.02em] text-ink">Also worth knowing</h2>
+            <h2 id="details" className="text-[22px] font-semibold tracking-[-0.02em] text-ink">The details</h2>
             <dl className="divide-y border-y">
-              <div className="grid gap-1 py-4 sm:grid-cols-[180px_minmax(0,1fr)] sm:gap-6">
-                <dt className="text-[14px] font-semibold text-ink">Hosting</dt>
-                <dd className="text-[15px] leading-relaxed text-ink-2">
-                  The hosted app runs on Vercel with data in Postgres on Neon. You can also run the same product inside
-                  your own network from our Docker image.
-                </dd>
-              </div>
-              <div className="grid gap-1 py-4 sm:grid-cols-[180px_minmax(0,1fr)] sm:gap-6">
-                <dt className="text-[14px] font-semibold text-ink">Prompts you send</dt>
-                <dd className="text-[15px] leading-relaxed text-ink-2">
-                  A prompt sent from the library to your coding agent waits up to 24 hours, is handed over once, and is
-                  deleted a week after it expires.
-                </dd>
-              </div>
-              <div className="grid gap-1 py-4 sm:grid-cols-[180px_minmax(0,1fr)] sm:gap-6">
-                <dt className="text-[14px] font-semibold text-ink">Last review</dt>
-                <dd className="text-[15px] leading-relaxed text-ink-2">
-                  A security review of the backend in July 2026 found no critical issues. The four high-severity findings
-                  were fixed in the days after.
-                </dd>
-              </div>
+              {DETAILS.map(([term, text]) => (
+                <div key={term} className="grid gap-1 py-4 sm:grid-cols-[180px_minmax(0,1fr)] sm:gap-6">
+                  <dt className="text-[14px] font-semibold text-ink">{term}</dt>
+                  <dd className="text-[15px] leading-relaxed text-ink-2">{text}</dd>
+                </div>
+              ))}
             </dl>
           </div>
         </section>

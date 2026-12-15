@@ -77,8 +77,8 @@ export default function BookDemoPage() {
         <div>
           <h1 className="text-[40px] font-semibold leading-[1.05] tracking-[-0.035em] text-ink sm:text-[52px]">Book a demo</h1>
           <p className="mt-5 max-w-[460px] text-[17px] leading-relaxed text-ink-2">
-            Thirty minutes on a call. Bring a prompt your team uses or an agent you are building, and we will run it
-            through Arceo with you.
+            Bring a prompt your team uses or an agent you&apos;re building. In 30 minutes we run it through Arceo with
+            you.
           </p>
           <ul className="mt-8 flex max-w-[460px] flex-col gap-3 border-t pt-6 text-[14.5px] leading-relaxed text-ink-2">
             <li>We show what it could break and which warnings it trips.</li>
