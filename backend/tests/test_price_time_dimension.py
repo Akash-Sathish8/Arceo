@@ -116,7 +116,9 @@ def test_backward_looking_callers_reprice_at_the_billed_rate():
 
     assert compute_month_to_date_spend(rows, now=datetime(2026, 8, 20)) == 2.00
 
-    series = compute_spend_timeseries(rows, days=30)
+    # The series ends today, so reach back far enough to include ts (a fixed 30
+    # days went stale once the calendar passed mid-September 2026).
+    series = compute_spend_timeseries(rows, days=(datetime.utcnow() - ts).days + 2)
     day = next((d for d in series if d["date"] == "2026-08-15"), None)
     assert day is not None and day["usd"] == 2.00
 
