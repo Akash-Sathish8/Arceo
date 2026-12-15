@@ -7,7 +7,7 @@ import { useState } from "react"
 import { Check, X } from "lucide-react"
 import { CARD } from "@/components/prompts/ui"
 
-/** A big numbered step: "1  Fill in the blanks". */
+/** A big numbered step: "1  Give it your context". */
 export function StepCard({ n, title, hint, children, tour, done }: {
   n: number
   title: string
@@ -49,9 +49,9 @@ export function HowItWorks() {
   const [hidden, setHidden] = useState(() => { try { return localStorage.getItem(STRIP_KEY) === "1" } catch { return false } })
   if (hidden) return null
   const steps = [
-    { title: "Pick a prompt", body: "Find one below, or search." },
-    { title: "Fill in the blanks", body: "Type your own words in the boxes." },
-    { title: "Send it to your AI", body: "ChatGPT, Claude, or copy it." },
+    { title: "Pick a prompt", body: "Browse or search." },
+    { title: "Give it your context", body: "Add your details." },
+    { title: "Send it", body: "To ChatGPT, Claude, anywhere." },
   ]
   return (
     <section aria-label="How it works" style={{ ...CARD, padding: "16px 18px", marginBottom: 18, position: "relative" }}>

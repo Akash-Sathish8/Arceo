@@ -523,7 +523,7 @@ export function DuplicateSaveSheet({ match: m, onUse, onSaveAnyway, onCancel }: 
     }
   }, [])
 
-  const heading = m.owned ? "You already have this one" : "This one's already in the library"
+  const heading = m.owned ? "You already have this" : "Already in the library"
   const by = !m.owned && m.author_name ? ` by ${m.author_name}` : ""
 
   return (
@@ -550,7 +550,7 @@ export function DuplicateSaveSheet({ match: m, onUse, onSaveAnyway, onCancel }: 
           </button>
         </div>
         <p id="dup-save-body" style={{ fontSize: "var(--fs-small)", color: "var(--ink-600)", lineHeight: 1.55, margin: "8px 0 0", overflowWrap: "anywhere" }}>
-          “{m.title}”{by} does the same job. {m.owned ? "Open yours, or save this one as well." : "You can use it as it is, or save yours anyway."}
+          “{m.title}”{by} does the same job.
         </p>
         {m.description && (
           <p style={{ fontSize: "var(--fs-small)", color: "var(--ink-500)", lineHeight: 1.55, margin: "8px 0 0", padding: "8px 10px", background: "var(--paper-2)", borderRadius: "var(--radius-md)" }}>

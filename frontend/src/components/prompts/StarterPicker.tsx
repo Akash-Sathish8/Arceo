@@ -73,21 +73,21 @@ export default function StarterPicker({ onClose, onAdded }: { onClose: () => voi
     setBusy(false)
     setShared(true)
     onAdded()
-    toast(failed ? `Shared ${added.length - failed}. ${failed} need a look before sharing: open them from the library.` : "Shared with your team")
+    toast(failed ? `Shared ${added.length - failed}. ${failed} need a fix first.` : "Shared with your team")
   }
 
   let content: React.ReactNode
   if (error) content = <p style={P}>{error}</p>
   else if (!groups) content = <div className="skeleton" style={{ height: 240, borderRadius: 8 }} aria-busy="true" />
-  else if (!groups.length) content = <p style={P}>There are no starter prompts right now. Write your first one instead.</p>
+  else if (!groups.length) content = <p style={P}>No starters right now.</p>
   else if (added) {
     content = (
       <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
         <p style={{ ...P, color: "var(--ink-900)" }}>
           <Check size={15} style={{ verticalAlign: -2, marginRight: 6 }} />
-          Added {added.length} {added.length === 1 ? "prompt" : "prompts"} to your library. {shared ? "Your team can use them now." : "Only you can see them for now."}
+          Added {added.length}. {shared ? "Your team can use them." : "Only you see them."}
         </p>
-        <p style={P}>Edit any of them to fit how your team works. Change a word, add a blank, or delete what you don't need.</p>
+        <p style={P}>Edit them to fit.</p>
         <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
           {!shared && <Button loading={busy} onClick={share}>Share with my team</Button>}
           <Button variant={shared ? "primary" : "ghost"} onClick={onClose}>{shared ? "Done" : "Not yet"}</Button>
@@ -159,8 +159,8 @@ export default function StarterPicker({ onClose, onAdded }: { onClose: () => voi
       }}>
         <div style={{ display: "flex", alignItems: "flex-start", gap: 8 }}>
           <div style={{ flex: 1, minWidth: 0 }}>
-            <h2 id={headId} style={{ fontSize: "var(--fs-title)", fontWeight: 600, margin: 0 }}>{added ? "Added" : "Add a few prompts to start"}</h2>
-            {!added && <p style={{ ...P, marginTop: 4 }}>Ready-made prompts for common work. Pick some, then make them your own.</p>}
+            <h2 id={headId} style={{ fontSize: "var(--fs-title)", fontWeight: 600, margin: 0 }}>{added ? "Added" : "Starters"}</h2>
+            {!added && <p style={{ ...P, marginTop: 4 }}>Pick some. Make them yours.</p>}
           </div>
           <button type="button" aria-label="Close" onClick={onClose}
             style={{ border: 0, background: "none", cursor: "pointer", color: "var(--ink-400)", padding: 2, lineHeight: 0 }}>
@@ -170,7 +170,7 @@ export default function StarterPicker({ onClose, onAdded }: { onClose: () => voi
         {content}
         {!added && groups && groups.length > 0 && (
           <div style={{ display: "flex", gap: 8, alignItems: "center", justifyContent: "flex-end", borderTop: "1px solid var(--line)", paddingTop: 12 }}>
-            <span style={{ ...P, marginTop: 0, marginRight: "auto" }}>{picked.size ? `${picked.size} picked${picked.size >= MAX ? " (the most at once)" : ""}` : "Nothing picked yet"}</span>
+            <span style={{ ...P, marginTop: 0, marginRight: "auto" }}>{picked.size ? `${picked.size} picked${picked.size >= MAX ? " (max)" : ""}` : "None picked"}</span>
             <Button variant="ghost" onClick={onClose}>Cancel</Button>
             <Button disabled={!picked.size} loading={busy} onClick={add}>
               {picked.size ? `Add ${picked.size} ${picked.size === 1 ? "prompt" : "prompts"}` : "Add"}

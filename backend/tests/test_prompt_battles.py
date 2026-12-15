@@ -32,9 +32,14 @@ def _fake_model(monkeypatch):
 
 @pytest.fixture()
 def players(client):
-    from tests.prompt_helpers import signup as _signup_org
+    # Four companies that all share outside themselves: cross-company comparisons
+    # need both sides' switch on (0021). Isolation is tested in test_team_ready.py.
+    from tests.prompt_helpers import share_outside, signup as _signup_org
     tag = uuid.uuid4().hex[:6]
-    return [_signup_org(client, f"bt-{i}-{tag}@example.com") for i in range(4)]
+    people = [_signup_org(client, f"bt-{i}-{tag}@example.com") for i in range(4)]
+    for p in people:
+        share_outside(p["org_id"])
+    return people
 
 
 def _battle(client, host):

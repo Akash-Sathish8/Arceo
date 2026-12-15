@@ -15,7 +15,7 @@ import { APP_URL } from "@/lib/prompts";
 
 export const metadata: Metadata = {
   title: "Prompts",
-  description: "Your team's AI prompts in one place, checked for problems before you send them to Claude, ChatGPT, Cursor and 44 other AI apps.",
+  description: "Give every agent better instructions. Arceo checks each prompt and sends it to the agent you pick: Claude, ChatGPT, Cursor or 44 others.",
   alternates: { canonical: "/prompts" },
 };
 
@@ -23,26 +23,26 @@ const START_HREF = APP_URL ? `${APP_URL}/login?for=prompts` : "/book-demo";
 
 const STEPS = [
   {
-    title: "Pick a prompt for the job",
-    body: "Your team's prompts, sorted by the kind of work: answering customers, summarizing, planning, writing. Saving a new one takes a minute.",
+    title: "Pick a prompt",
+    body: "Find the most optimal agent instructions.",
     scene: <PickScene />,
     ms: 4500,
   },
   {
-    title: "Add your details",
-    body: "Paste in what the prompt needs, like the article. Leave a blank empty and the AI asks you for it.",
+    title: "Give it your context",
+    body: "Add the details only you know.",
     scene: <FillScene />,
     ms: 4500,
   },
   {
     title: "Arceo checks it",
-    body: "It looks for problems, like a password pasted in or an instruction that could do harm, and shows what the prompt costs each time on different AI models.",
+    body: "Arceo tells you the prompt's security and cost.",
     scene: <CheckScene />,
     ms: 5500,
   },
   {
-    title: "Send it to your AI app",
-    body: "Pick Claude, ChatGPT, Cursor or 44 other apps. It opens with your prompt typed in, and you press Enter.",
+    title: "Send it",
+    body: "Pick your preferred agent, Arceo does the rest.",
     scene: <SendScene />,
     ms: 5500,
   },
@@ -54,11 +54,11 @@ export default function PromptsPage() {
       <Navbar />
       <main>
         <section className="container-site pt-14 pb-10 sm:pt-20 sm:pb-12">
-          <h1 className="max-w-[18ch] text-balance text-[40px] font-semibold leading-[1.03] tracking-[-0.035em] text-ink sm:text-[56px]">
-            Your team's AI prompts, checked before you send them.
+          <h1 className="max-w-[20ch] text-balance text-[36px] font-semibold leading-[1.08] tracking-[-0.03em] text-ink sm:text-[48px]">
+            Give every agent better instructions.
           </h1>
           <p className="mt-5 max-w-[540px] text-[17px] leading-relaxed text-ink-2">
-            Save the prompts your team asks AI for every week, then send any of them in four steps. Free while in beta.
+            Arceo checks each prompt and sends it to the agent you pick.
           </p>
           <div className="mt-7 flex flex-wrap gap-3">
             <Button asChild className="h-11 px-5 text-[15px]"><a href={START_HREF}>Start your library</a></Button>

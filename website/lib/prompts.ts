@@ -207,12 +207,12 @@ export interface Warning {
 const BLOCKER_TEXT: Record<string, { title: string; detail: string; severity: Warning["severity"] }> = {
   secret_in_prompt: {
     title: "A password or key is in the prompt",
-    detail: "Anyone who copies this prompt could use it to get into your account. Take it out, then change the real password or key.",
+    detail: "Remove it, then change it.",
     severity: "critical",
   },
   pii_in_prompt: {
     title: "Personal info in the prompt",
-    detail: "It contains someone's real personal details. Swap in made-up details before sharing.",
+    detail: "Swap in made-up details.",
     severity: "high",
   },
 };
@@ -239,8 +239,8 @@ export function importantWarnings(danger: DangerSummary | null | undefined): War
   for (const b of blockers) {
     if (reasons.some((r) => BLOCKER_REASON[b]?.(r))) continue;
     const text = BLOCKER_TEXT[b] ?? {
-      title: "This can't be shared yet",
-      detail: "Something in the prompt needs to come out before others can see it.",
+      title: "Can't share yet",
+      detail: "Remove the flagged text first.",
       severity: "high" as const,
     };
     out.push({ id: `blocker:${b}`, ...text, blocksSharing: true });

@@ -48,12 +48,12 @@ export const BASIS_LABEL: Record<CostBasis | "floor", string> = {
 }
 
 export const BASIS_HELP: Record<CostBasis | "floor", string> = {
-  floor: "At least this much. A blank has no example text yet, so its length isn't counted.",
-  measured: "Based on real answers to this prompt.",
-  exact: "Counted exactly, the same way the AI company bills it.",
-  declared: "Based on the answer length you picked.",
-  heuristic: "A close estimate from the length of the prompt.",
-  unavailable: "This only counts the prompt, not the answer. Pick how long answers are to include it.",
+  floor: "A minimum. Empty blanks aren't counted.",
+  measured: "From real answers.",
+  exact: "Counted the way you're billed.",
+  declared: "From your answer length.",
+  heuristic: "Estimated from prompt length.",
+  unavailable: "Prompt only. Pick an answer length.",
 }
 
 // Display names for AI models. The catalog keys ("claude-haiku-4-5") are IDs,
@@ -183,12 +183,12 @@ export interface Warning {
 const BLOCKER_TEXT: Record<string, { title: string; detail: string; severity: Warning["severity"] }> = {
   secret_in_prompt: {
     title: "A password or key is in the prompt",
-    detail: "Anyone who copies this prompt could use it to get into your account. Take it out, then change the real password or key.",
+    detail: "Remove it, then change it.",
     severity: "critical",
   },
   pii_in_prompt: {
     title: "Personal info in the prompt",
-    detail: "It contains someone's real personal details. Swap in made-up details before sharing.",
+    detail: "Swap in made-up details.",
     severity: "high",
   },
 }
@@ -221,8 +221,8 @@ export function importantWarnings(danger: DangerSummary | null | undefined): War
   for (const b of blockers) {
     if ((danger.reasons ?? []).some((r) => BLOCKER_REASON[b]?.(r))) continue
     const text = BLOCKER_TEXT[b] ?? {
-      title: "This can't be shared yet",
-      detail: "Something in the prompt needs to come out before others can see it.",
+      title: "Can't share yet",
+      detail: "Remove the flagged text first.",
       severity: "high" as const,
     }
     out.push({ id: `blocker:${b}`, ...text, fixable: b in BLOCKER_TEXT, dismissable: false, dismissed: false, blocksSharing: true })

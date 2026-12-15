@@ -397,7 +397,18 @@ def test_search_rechecks_visibility_of_whatever_search_returns(client, monkeypat
     from prompts import similarity
     monkeypatch.setattr(similarity, "search", lambda *args, **kw: [private["id"]])
     text, _ = _tool(client, b["key"], "find_prompts", {"what": "anything"})
-    assert private["id"] not in text and text.startswith("Nothing in Arceo Prompts matched")
+    assert private["id"] not in text and text.startswith("Your team's Arceo library has no prompts yet")
+
+
+def test_find_with_no_match_lists_the_teams_newest(client):
+    """"What's in my library?" (12/15, first live ChatGPT test): no words to match, so the
+    team's newest come back instead of nothing; an empty library says so."""
+    me = _person(client, "browse")
+    empty, _ = _tool(client, me["key"], "find_prompts", {"what": "all"})
+    assert empty.startswith("Your team's Arceo library has no prompts yet")
+    p = _prompt(client, me, title=f"Zebra memo {uuid.uuid4().hex[:6]}")
+    text, err = _tool(client, me["key"], "find_prompts", {"what": f"nothing-like-{uuid.uuid4().hex}"})
+    assert not err and "whole team library (1 you can see)" in text and f"(id: {p['id']})" in text
 
 
 def test_use_prompt_fills_values_and_rejects_huge_ones(client):

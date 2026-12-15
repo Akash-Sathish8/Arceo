@@ -64,7 +64,7 @@ export default async function PromptPage({ params }: Props) {
               <pre className="mt-3 whitespace-pre-wrap font-sans text-[14px] leading-relaxed text-ink [overflow-wrap:anywhere]">
                 {bodyParts(p.body).map((part, i) => part.blank
                   ? (
-                    <mark key={i} title={`A blank: fill in the ${blankName(part.blank)}`}
+                    <mark key={i} title={`Your context goes here: the ${blankName(part.blank)}`}
                       className="rounded-sm border border-caution-line bg-caution-bg px-1 font-semibold text-caution">
                       [{blankName(part.blank)}]
                     </mark>

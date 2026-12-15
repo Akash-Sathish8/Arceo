@@ -8,8 +8,6 @@ import { APP_URL } from "@/lib/site";
 /* The whole homepage is the hero: a headline, one sentence, and the product
    itself in a window with three tabs. Then a short close. */
 
-const WORKS_WITH = ["Claude Code", "ChatGPT", "Cursor", "Lovable", "Anthropic", "OpenAI", "MCP", "GitHub"];
-
 export default function Home() {
   return (
     <>
@@ -44,9 +42,6 @@ export default function Home() {
               <h2 className="text-[26px] font-semibold leading-tight tracking-[-0.02em] text-ink sm:text-[32px]">
                 See it on your own prompts and agents.
               </h2>
-              <p className="mt-3 text-[15px] leading-relaxed text-ink-3">
-                Works with {WORKS_WITH.slice(0, -1).join(", ")} and {WORKS_WITH.at(-1)}.
-              </p>
             </div>
             <Button asChild className="h-11 w-fit px-5 text-[15px]">
               <Link href="/book-demo">Book a demo</Link>

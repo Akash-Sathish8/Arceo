@@ -43,18 +43,18 @@ export default function GetStarted({ libraryCount, onStarters, reload }: { libra
 
   const steps = [
     {
-      done: p.prompts, title: "Add your team's prompts",
-      body: "Write the prompts your team keeps retyping, or start from a few ready-made ones.",
-      actions: <><Button size="sm" onClick={onStarters}>Add a starter pack</Button><Button size="sm" variant="ghost" onClick={() => navigate("/prompts/new")}>Write one</Button></>,
+      done: p.prompts, title: "Add prompts",
+      body: "Write one or pick starters.",
+      actions: <><Button size="sm" onClick={onStarters}>Pick starters</Button><Button size="sm" variant="ghost" onClick={() => navigate("/prompts/new")}>Write one</Button></>,
     },
     {
       done: p.team, title: "Invite your team",
-      body: "Make an invite link and paste it into Slack or email. People pick their own password.",
-      actions: <Button size="sm" onClick={() => navigate("/prompts/team")}>Make an invite link</Button>,
+      body: "Send one link.",
+      actions: <Button size="sm" onClick={() => navigate("/prompts/team")}>Get invite link</Button>,
     },
     {
-      done: p.connected, title: "Connect your AI app",
-      body: "On Claude Team or ChatGPT Business, add Arceo once for the whole company. Then everyone finds the team's prompts right in the chat.",
+      done: p.connected, title: "Connect your AI",
+      body: "Prompts inside Claude or ChatGPT.",
       actions: <Button size="sm" onClick={() => navigate("/prompts/connect")}>Connect</Button>,
     },
   ]
@@ -62,7 +62,7 @@ export default function GetStarted({ libraryCount, onStarters, reload }: { libra
   return (
     <section id="get-started" data-tour="get-started" aria-labelledby="gs-title" style={{ ...CARD, padding: "16px 18px", marginBottom: 16 }}>
       <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 6 }}>
-        <h2 id="gs-title" style={{ fontSize: "var(--fs-title)", fontWeight: 600, margin: 0, flex: 1 }}>Get your team started</h2>
+        <h2 id="gs-title" style={{ fontSize: "var(--fs-title)", fontWeight: 600, margin: 0, flex: 1 }}>Get started</h2>
         <span style={{ fontSize: "var(--fs-small)", color: "var(--ink-500)" }}>{3 - stepsLeft(p)} of 3 done</span>
         <button type="button" aria-label="Hide" onClick={hide} style={{ border: 0, background: "none", cursor: "pointer", color: "var(--ink-400)", padding: 2, lineHeight: 0 }}>
           <X size={16} />
