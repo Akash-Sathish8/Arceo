@@ -15,7 +15,7 @@ import { APP_URL } from "@/lib/prompts";
 
 export const metadata: Metadata = {
   title: "Prompts",
-  description: "Write a prompt once and your whole team can use it. Arceo checks each prompt for problems and sends it to Claude, ChatGPT, Cursor or 44 other AI apps.",
+  description: "Give every agent better instructions. Arceo checks each prompt and sends it to the agent you pick: Claude, ChatGPT, Cursor or 44 others.",
   alternates: { canonical: "/prompts" },
 };
 
@@ -55,11 +55,10 @@ export default function PromptsPage() {
       <main>
         <section className="container-site pt-14 pb-10 sm:pt-20 sm:pb-12">
           <h1 className="max-w-[20ch] text-balance text-[36px] font-semibold leading-[1.08] tracking-[-0.03em] text-ink sm:text-[48px]">
-            Write a prompt once. Your whole team can use it.
+            Give every agent better instructions.
           </h1>
           <p className="mt-5 max-w-[540px] text-[17px] leading-relaxed text-ink-2">
-            Arceo keeps your team's AI prompts in one place, checks each one for problems, and sends it to the AI app you
-            use.
+            Arceo checks each prompt and sends it to the agent you pick.
           </p>
           <div className="mt-7 flex flex-wrap gap-3">
             <Button asChild className="h-11 px-5 text-[15px]"><a href={START_HREF}>Start your library</a></Button>
