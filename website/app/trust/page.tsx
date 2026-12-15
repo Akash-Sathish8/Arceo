@@ -91,8 +91,8 @@ export default function TrustPage() {
           <div className="sm:col-span-2">
             <h2 className="text-[20px] font-semibold tracking-[-0.01em] text-ink">Questions from your IT team</h2>
             <p className="mt-3 max-w-[640px] text-[15px] leading-relaxed text-ink-2">
-              We answer security questionnaires and join review calls.{" "}
-              <Link href="/book-demo" className="underline underline-offset-2">Get in touch</Link>.
+              We answer security questionnaires and join review calls. To report a security problem or ask a question,{" "}
+              <Link href="/book-demo?topic=security" className="underline underline-offset-2">write to us</Link>.
             </p>
           </div>
         </section>

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import Navbar from "@/components/Navbar";
 import Footer from "@/components/Footer";
@@ -19,6 +19,9 @@ type Status = "idle" | "submitting" | "success" | "error";
 
 export default function BookDemoPage() {
   const [status, setStatus] = useState<Status>("idle");
+  // ?topic=security (security.txt, /trust): a security report or IT question.
+  const [security, setSecurity] = useState(false);
+  useEffect(() => { setSecurity(new URLSearchParams(window.location.search).get("topic") === "security"); }, []);
   const [error, setError] = useState("");
   const [form, setForm] = useState({
     name: "",
@@ -37,7 +40,7 @@ export default function BookDemoPage() {
       const res = await fetch("/api/demo-request", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(form),
+        body: JSON.stringify({ ...form, topic: security ? "security" : "demo" }),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok || !data.ok) {
@@ -75,15 +78,24 @@ export default function BookDemoPage() {
       <Navbar />
       <main className="container-site grid gap-12 pt-14 pb-20 sm:pt-20 lg:grid-cols-[minmax(0,1fr)_minmax(0,520px)] lg:gap-20">
         <div>
-          <h1 className="text-[40px] font-semibold leading-[1.05] tracking-[-0.035em] text-ink sm:text-[52px]">Book a demo</h1>
-          <p className="mt-5 max-w-[460px] text-[17px] leading-relaxed text-ink-2">
-            Bring a prompt your team uses or an agent you&apos;re building. In 30 minutes we run it through Arceo with
-            you.
-          </p>
-          <ul className="mt-8 flex max-w-[460px] flex-col gap-3 border-t pt-6 text-[14.5px] leading-relaxed text-ink-2">
-            <li>We show what it could break and which warnings it trips.</li>
-            <li>You leave with a monthly cost forecast and its range.</li>
-          </ul>
+          <h1 className="text-[40px] font-semibold leading-[1.05] tracking-[-0.035em] text-ink sm:text-[52px]">{security ? "Security and IT" : "Book a demo"}</h1>
+          {security ? (
+            <p className="mt-5 max-w-[460px] text-[17px] leading-relaxed text-ink-2">
+              Report a security problem, send a questionnaire, or book a review call. A person reads every message.{" "}
+              <Link href="/trust" className="underline underline-offset-2">How we protect your data</Link>.
+            </p>
+          ) : (
+            <>
+              <p className="mt-5 max-w-[460px] text-[17px] leading-relaxed text-ink-2">
+                Bring a prompt your team uses or an agent you&apos;re building. In 30 minutes we run it through Arceo with
+                you.
+              </p>
+              <ul className="mt-8 flex max-w-[460px] flex-col gap-3 border-t pt-6 text-[14.5px] leading-relaxed text-ink-2">
+                <li>We show what it could break and which warnings it trips.</li>
+                <li>You leave with a monthly cost forecast and its range.</li>
+              </ul>
+            </>
+          )}
         </div>
 
         <div className="rounded-xl border bg-white p-6 shadow-sm sm:p-8">
@@ -91,7 +103,7 @@ export default function BookDemoPage() {
             <div role="status">
               <h2 className="text-[22px] font-semibold tracking-[-0.02em] text-ink">Thanks, we have it.</h2>
               <p className="mt-2 text-[15px] leading-relaxed text-ink-2">
-                We will email {form.email || "you"} to find a time.
+                {security ? `We will reply to ${form.email || "you"}.` : `We will email ${form.email || "you"} to find a time.`}
               </p>
               <Button asChild variant="outline" className="mt-6 h-10 bg-white px-4 text-[14px]">
                 <Link href="/">Back to the homepage</Link>
@@ -113,7 +125,7 @@ export default function BookDemoPage() {
                   <Input id="role" autoComplete="organization-title" value={form.role} onChange={update("role")} className="h-10 text-[15px]" />
                 </Field>
               </div>
-              <Field id="message" label="What would you like to see?">
+              <Field id="message" label={security ? "What's it about?" : "What would you like to see?"}>
                 <Textarea id="message" rows={4} value={form.message} onChange={update("message")} className="text-[15px]" />
               </Field>
 
@@ -135,7 +147,7 @@ export default function BookDemoPage() {
               )}
 
               <Button type="submit" disabled={status === "submitting"} className="h-11 text-[15px]">
-                {status === "submitting" ? "Sending…" : "Request a demo"}
+                {status === "submitting" ? "Sending…" : security ? "Send" : "Request a demo"}
               </Button>
             </form>
           )}
