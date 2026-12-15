@@ -15,7 +15,7 @@ import { Button } from "@/components/ui/Button"
 import { CARD, EYEBROW, FIELD, PAGE_PAD, Pill } from "@/components/prompts/ui"
 import { getUser } from "@/lib/api"
 import {
-  createLink, emailInvites, emailOn, getCompany, joinUrl, renameCompany, listLinks, listMembers, makeResetLink, removeMember, restoreMember, revokeLink, setRole, setSharing,
+  createLink, deleteCompany, downloadExport, emailInvites, emailOn, getCompany, joinUrl, renameCompany, listLinks, listMembers, makeResetLink, removeMember, restoreMember, revokeLink, setRole, setSharing,
   type LinkRole, type Member, type TeamLink,
 } from "@/lib/teamApi"
 import { useWorkspaceStore } from "@/store/workspace"
@@ -60,6 +60,7 @@ export default function PromptsTeam() {
   const [mailOn, setMailOn] = useState(false)
   const [emails, setEmails] = useState("")
   const [mailNote, setMailNote] = useState<string | null>(null)
+  const [confirmName, setConfirmName] = useState("")
   useEffect(() => { void emailOn().then(setMailOn) }, [])
   const [fresh, setFresh] = useState<string | null>(null)
   const [reset, setReset] = useState<{ id: string; url: string; email: string } | null>(null)
@@ -275,6 +276,27 @@ export default function PromptsTeam() {
             Off: everything stays in your team.
           </span>
         </label>
+      </div>
+
+      <div style={{ marginTop: 20 }}>
+        <h2 style={H2}>Your data</h2>
+        <p style={P}>Download everything.</p>
+        <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 12 }}>
+          <Button variant="secondary" loading={busy === "json"} onClick={() => run("json", () => downloadExport("json"))}>Export all (JSON)</Button>
+          <Button variant="ghost" loading={busy === "csv"} onClick={() => run("csv", () => downloadExport("csv"))}>Prompts (CSV)</Button>
+        </div>
+      </div>
+
+      <div style={{ marginTop: 20 }}>
+        <h2 style={H2}>Delete company</h2>
+        <p style={P}>Removes everyone and everything. Can't be undone.</p>
+        <form onSubmit={(e) => { e.preventDefault(); void run("delete", () => deleteCompany(confirmName)) }}
+          style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 12 }}>
+          <input aria-label="Type the company name to confirm" placeholder={`Type ${savedName ?? "the company name"}`} value={confirmName}
+            onChange={(e) => setConfirmName(e.target.value)} style={{ ...FIELD, flex: "1 1 220px", maxWidth: 360 }} />
+          <Button type="submit" variant="destructive" loading={busy === "delete"}
+            disabled={!savedName || confirmName.trim().toLowerCase() !== savedName.trim().toLowerCase()}>Delete company</Button>
+        </form>
       </div>
         </div>
       </details>

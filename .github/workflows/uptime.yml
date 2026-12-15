@@ -1,0 +1,29 @@
+# Uptime check for the hosted product, from outside Vercel. A failed run makes
+# GitHub email whoever last changed this schedule.
+#
+# GitHub only runs scheduled workflows from the default branch (Prod), so this
+# file starts checking once it's on Prod. Until then, run it by hand
+# (Actions → Uptime → Run workflow).
+name: Uptime
+
+on:
+  schedule:
+    - cron: "*/15 * * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: App and database
+        run: |
+          curl -fsS --retry 2 --retry-delay 10 --max-time 20 https://app.arceoai.app/api/ready
+      - name: Website
+        run: |
+          curl -fsS --retry 2 --retry-delay 10 --max-time 20 -o /dev/null https://arceoai.app/
+      - name: Prompts sign-in page
+        run: |
+          curl -fsS --retry 2 --retry-delay 10 --max-time 20 -o /dev/null "https://app.arceoai.app/login?for=prompts"

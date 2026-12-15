@@ -31,7 +31,8 @@ import uuid
 from datetime import datetime, timedelta
 from typing import Literal, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Path, Request
+from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request
+from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
 from auth import create_token, get_current_user, hash_password, resolve_token_expiry_hours
@@ -346,6 +347,88 @@ def set_company(req: CompanyName, user: dict = Depends(get_current_user)):
         conn.execute("UPDATE organizations SET name = %s WHERE id = %s", (name, org_id))
         log_audit(conn, user["sub"], user.get("email"), "TEAM_RENAMED", detail=f"Company name: {name}", org_id=org_id)
     return {"name": name}
+
+
+# ── admin: export everything, delete the company ─────────────────────────
+
+_EXPORT_PROMPT_COLS = ("id", "title", "description", "use_case", "body", "variables", "tools", "model",
+                       "visibility", "status", "author_name", "use_count", "created_at", "updated_at")
+
+
+@router.get("/export")
+def export_company(format: Literal["json", "csv"] = Query("json"), user: dict = Depends(get_current_user)):
+    """Everything the company has here, for the admin to keep or move: prompts (and
+    their saved versions), workflows, comparisons and people. Drafts stay private
+    to their authors, so only the admin's own drafts are included. CSV is the
+    prompts alone, one row each."""
+    org_id = _admin(user)
+    rule, rule_args = store.draft_rule()
+    with get_db() as conn:
+        prompts = [store.hydrate(r) for r in conn.execute(
+            f"SELECT {', '.join(_EXPORT_PROMPT_COLS)} FROM prompts p WHERE p.org_id = %s AND {rule} "
+            "ORDER BY p.created_at", (org_id, *rule_args)).fetchall()]
+        ids = [p["id"] for p in prompts]
+        versions = [dict(r) for r in conn.execute(
+            "SELECT prompt_id, version, title, body, created_at FROM prompt_versions "
+            "WHERE org_id = %s AND prompt_id = ANY(%s) ORDER BY prompt_id, version", (org_id, ids)).fetchall()]
+        workflows = [store.hydrate(r) for r in conn.execute(
+            f"SELECT id, title, description, steps, visibility, status, author_name, created_at, updated_at "
+            f"FROM prompt_workflows p WHERE p.org_id = %s AND {rule} ORDER BY p.created_at",
+            (org_id, *rule_args)).fetchall()]
+        battles = [dict(r) for r in conn.execute(
+            "SELECT id, title, task, model, status, created_at FROM battles WHERE org_id = %s ORDER BY created_at",
+            (org_id,)).fetchall()]
+        people = [dict(r) for r in conn.execute(
+            "SELECT name, email, role, disabled_at IS NULL AS active, created_at FROM users WHERE org_id = %s "
+            "ORDER BY created_at", (org_id,)).fetchall()]
+        company = _company(conn, org_id)
+        log_audit(conn, user["sub"], user.get("email"), "TEAM_EXPORT", detail=f"Exported ({format})", org_id=org_id)
+    stamp = _now().strftime("%Y-%m-%d")
+    if format == "csv":
+        import csv
+        import io
+        buf = io.StringIO()
+        w = csv.writer(buf)
+        cols = [c for c in _EXPORT_PROMPT_COLS if c not in ("variables", "tools")]
+        w.writerow(cols)
+        for p in prompts:
+            # A cell starting with = + - @ runs as a formula in a spreadsheet.
+            w.writerow([("'" + v) if isinstance(v, str) and v[:1] in ("=", "+", "-", "@") else v
+                        for v in (p.get(c) for c in cols)])
+        return Response(buf.getvalue(), media_type="text/csv",
+                        headers={"Content-Disposition": f'attachment; filename="arceo-prompts-{stamp}.csv"'})
+    import json
+    body = {"company": company, "exported_at": _iso(_now()), "prompts": prompts, "prompt_versions": versions,
+            "workflows": workflows, "comparisons": battles, "people": people}
+    return Response(json.dumps(body, default=str, indent=1), media_type="application/json",
+                    headers={"Content-Disposition": f'attachment; filename="arceo-export-{stamp}.json"'})
+
+
+class DeleteCompany(BaseModel):
+    confirm: str = Field(..., max_length=200)
+
+
+@router.post("/company/delete")
+def delete_company(req: DeleteCompany, user: dict = Depends(get_current_user)):
+    """Delete the company and everything in it, now: prompts, versions, workflows,
+    comparisons, people, links, AI-app connections. Type the company's name to
+    confirm. The audit trail (who did what, when) is append-only and stays."""
+    org_id = _admin(user)
+    from db import DEFAULT_ORG_ID
+    if org_id == DEFAULT_ORG_ID:
+        raise HTTPException(status_code=403, detail="This workspace can't be deleted.")
+    with get_db() as conn:
+        name = _company(conn, org_id)
+    if " ".join(req.confirm.split()).lower() != " ".join(name.split()).lower():
+        raise HTTPException(status_code=400, detail=f'Type "{name}" to confirm.')
+    from jobs.purge_demo_orgs import org_tables
+    with _as_system(), get_db() as conn:
+        log_audit(conn, user["sub"], user.get("email"), "COMPANY_DELETED",
+                  detail=f"Deleted company {name} and all its data", org_id=org_id)
+        for table in org_tables(conn):
+            conn.execute(f"DELETE FROM {table} WHERE org_id = %s", (org_id,))
+        conn.execute("DELETE FROM organizations WHERE id = %s", (org_id,))
+    return {"deleted": True}
 
 
 # ── admin: sharing outside the company ───────────────────────────────────
