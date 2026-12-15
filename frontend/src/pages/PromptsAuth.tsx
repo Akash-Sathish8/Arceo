@@ -40,7 +40,8 @@ export default function PromptsAuth() {
           body: JSON.stringify({ email: email.trim(), password, name: email.split("@")[0], workspace: "prompts" }),
         })
         setToken(r.token); setUser(r.user); prime("prompts")
-        navigate(takeAfterLogin() ?? "/prompts/new?example=1")
+        // New people start in the library, where the first-time tour shows them around.
+        navigate(takeAfterLogin() ?? "/prompts")
       } else {
         const r = await apiFetch<AuthResponse>("/api/auth/login", {
           method: "POST", skipLogoutOn401: true, body: JSON.stringify({ email: email.trim(), password }),
@@ -70,7 +71,7 @@ export default function PromptsAuth() {
         </h1>
         <p style={{ fontSize: "var(--fs-small)", color: "var(--ink-500)", marginTop: 8, lineHeight: 1.5 }}>
           {mode === "signup"
-            ? "Free to start. Pick a prompt, fill in the blanks, and send it to Claude Code, Cursor, Lovable, ChatGPT or any AI you use."
+            ? "Free to start. Pick a prompt, fill in the blanks, and send it to ChatGPT, Claude or any AI app you use."
             : "Sign in to your prompt library."}
         </p>
         {error && (

@@ -9,15 +9,17 @@
  * finds "Client email to 3 bullets") narrow a long list.
  */
 
+import { getUser } from "@/lib/api"
 import { useEffect, useMemo, useState } from "react"
 import { Link, useNavigate } from "react-router-dom"
-import { Plug, Plus, Search, ScrollText, Sparkles } from "lucide-react"
+import { Compass, Plug, Plus, Search, ScrollText } from "lucide-react"
 import PageHeader from "@/components/shared/PageHeader"
 import EmptyState from "@/components/shared/EmptyState"
 import ErrorState from "@/components/shared/ErrorState"
 import { Button } from "@/components/ui/Button"
 import { Input } from "@/components/ui/Input"
 import SendButton from "@/components/prompts/SendButton"
+import { startPromptsTour, tourSeen } from "@/components/prompts/PromptsTour"
 import { CARD, FIELD, PAGE_PAD, Pill, SegControl } from "@/components/prompts/ui"
 import { listPrompts, type PromptListItem } from "@/lib/promptsApi"
 import { CATEGORIES } from "@/lib/promptFormat"
@@ -36,7 +38,7 @@ const SCOPES = [
 // A click on one of these inside a card is that control's, not the card's.
 const INTERACTIVE = "a, button, input, textarea, select, summary, [role='button']"
 
-function PromptCard({ p, href, onOpen }: { p: PromptListItem; href: string; onOpen: () => void }) {
+function PromptCard({ p, href, onOpen, tour }: { p: PromptListItem; href: string; onOpen: () => void; tour?: boolean }) {
   const c = cardCost(p)
   const label = categoryLabel(p.use_case)
   return (
@@ -89,7 +91,9 @@ function PromptCard({ p, href, onOpen }: { p: PromptListItem; href: string; onOp
           {c.text}
         </div>
         <div style={{ display: "flex", minWidth: 0 }}>
-          <SendButton promptId={p.id} title={p.title} compact hasBlanks={p.has_blanks} dangerSummary={p.danger_summary} />
+          <span data-tour={tour ? "send" : undefined} style={{ display: "inline-flex", minWidth: 0, maxWidth: "100%" }}>
+            <SendButton promptId={p.id} title={p.title} compact hasBlanks={p.has_blanks} dangerSummary={p.danger_summary} />
+          </span>
         </div>
       </div>
     </div>
@@ -97,6 +101,7 @@ function PromptCard({ p, href, onOpen }: { p: PromptListItem; href: string; onOp
 }
 
 export default function PromptLibrary() {
+  const canWrite = (getUser()?.role ?? "") !== "viewer"
   const navigate = useNavigate()
   const [scope, setScope] = useState<Scope>("all")
   const [q, setQ] = useState("")
@@ -133,7 +138,20 @@ export default function PromptLibrary() {
     return orderForView(rows, sort, searching, (p) => cardCost(p).value)
   }, [items, category, sort, searching])
 
-  const hasOwn = (items ?? []).some((p) => p.owned)
+  // First visit: the tour, once the prompts are on screen (one of its steps points at a card).
+  const userId = getUser()?.id
+  const [tourDone, setTourDone] = useState(() => tourSeen(userId))
+  const tryOne = () => {
+    const first = shown[0]
+    navigate(first ? `/prompts/${first.id}` : canWrite ? "/prompts/new?example=1" : "/prompts")
+  }
+  const runTour = () => { setTourDone(true); startPromptsTour({ userId, onFinish: tryOne }) }
+  useEffect(() => {
+    if (tourDone || items === null || error) return
+    const t = setTimeout(runTour, 350)   // let the cards lay out first
+    return () => clearTimeout(t)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tourDone, items, error])
 
   return (
     <div style={{ padding: PAGE_PAD }}>
@@ -142,26 +160,16 @@ export default function PromptLibrary() {
         description="Ready-made prompts for everyday work. Pick one, fill in the blanks, and send it to ChatGPT, Claude or any AI app in one click."
         actions={(
           <>
-            <Button variant="secondary" icon={<Plug size={14} />} onClick={() => navigate("/prompts/connect")}>Connect your agent</Button>
-            <Button icon={<Plus size={14} />} onClick={() => navigate("/prompts/new")}>New prompt</Button>
+            <Button variant="ghost" icon={<Compass size={14} />} onClick={runTour}>Take the tour</Button>
+            <Button variant="secondary" icon={<Plug size={14} />} onClick={() => navigate("/prompts/connect")}>Connect your AI app</Button>
+            {canWrite && <Button data-tour="new-prompt" icon={<Plus size={14} />} onClick={() => navigate("/prompts/new")}>New prompt</Button>}
           </>
         )}
       />
 
-      {items !== null && !hasOwn && scope !== "public" && !searching && (
-        <div style={{ ...CARD, display: "flex", gap: 14, alignItems: "center", flexWrap: "wrap", marginBottom: 18, background: "var(--accent-soft)" }}>
-          <Sparkles size={18} style={{ color: "var(--accent-ink)", flexShrink: 0 }} />
-          <div style={{ flex: "1 1 260px", fontSize: "var(--fs-small)", color: "var(--accent-ink)", lineHeight: 1.5 }}>
-            <b>New here?</b> Press <b>Send</b> on any prompt below to open it in Claude Code, Cursor, Lovable, ChatGPT and more.
-            Or paste in something you already ask an AI to do, and we'll tell you if it's already here.
-          </div>
-          <Button variant="secondary" size="sm" onClick={() => navigate("/prompts/new")}>Add my own prompt</Button>
-        </div>
-      )}
-
       <div style={{ display: "flex", gap: 12, alignItems: "center", flexWrap: "wrap", marginBottom: 12 }}>
         <SegControl options={SCOPES} value={scope} onChange={setScope} />
-        <div style={{ flex: "1 1 220px", maxWidth: 420 }}>
+        <div style={{ flex: "1 1 220px", maxWidth: 420 }} data-tour="search">
           <Input icon={<Search size={14} />} placeholder="What do you want to do? e.g. fix a bug, sum up an email" aria-label="Search prompts"
             value={q} onChange={(e) => setQ(e.target.value)} />
         </div>
@@ -206,11 +214,11 @@ export default function PromptLibrary() {
           title={searching ? "No prompts match that" : items.length ? "Nothing in that category" : scope === "public" ? "No community prompts yet" : "No prompts yet"}
           body={searching ? "Try fewer or different words, or write your own." : items.length ? "Try another category." :
             <>Paste in something you ask an AI to do every week, or <Link to="/prompts/new?example=1">try an example</Link>.</>}
-          action={items.length && !searching ? undefined : <Button onClick={() => navigate("/prompts/new")}>New prompt</Button>}
+          action={items.length && !searching || !canWrite ? undefined : <Button onClick={() => navigate("/prompts/new")}>New prompt</Button>}
         />
       ) : (
         <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(min(100%, 280px), 1fr))", gap: 12 }}>
-          {shown.map((p) => <PromptCard key={p.id} p={p} href={`/prompts/${p.id}`} onOpen={() => navigate(`/prompts/${p.id}`)} />)}
+          {shown.map((p, i) => <PromptCard key={p.id} p={p} tour={i === 0} href={`/prompts/${p.id}`} onOpen={() => navigate(`/prompts/${p.id}`)} />)}
         </div>
       )}
     </div>

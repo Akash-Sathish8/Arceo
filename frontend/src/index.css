@@ -1035,3 +1035,46 @@ summary:focus-visible {
 
 /* Sidebar (sidebars.md): white rail, border-default edge, 256px wide. */
 aside.bg-neutral-sunken { border-right: 1px solid var(--line); }
+
+/* ── Prompts tour (components/prompts/PromptsTour.tsx, driver.js) ───────── */
+.driver-popover.arceo-tour {
+  font-family: var(--font-sans, Inter, ui-sans-serif, system-ui, sans-serif);
+  color: var(--ink-900);
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  box-shadow: 0 12px 32px rgba(9, 9, 11, 0.18);
+  padding: 16px 18px 14px;
+  min-width: 260px;
+  max-width: min(340px, calc(100vw - 32px));
+}
+.arceo-tour .driver-popover-title { font-size: 15px; font-weight: 600; letter-spacing: -0.1px; line-height: 1.35; padding-right: 22px; }
+.arceo-tour .driver-popover-description { font-size: 14px; line-height: 1.5; color: var(--ink-700, #3F3F46); }
+.arceo-tour .driver-popover-arrow { border-color: var(--card); }
+.arceo-tour .driver-popover-arrow-side-left { border-top-color: transparent; border-bottom-color: transparent; border-right-color: transparent; }
+.arceo-tour .driver-popover-arrow-side-right { border-top-color: transparent; border-bottom-color: transparent; border-left-color: transparent; }
+.arceo-tour .driver-popover-arrow-side-top { border-bottom-color: transparent; border-left-color: transparent; border-right-color: transparent; }
+.arceo-tour .driver-popover-arrow-side-bottom { border-top-color: transparent; border-left-color: transparent; border-right-color: transparent; }
+.arceo-tour .driver-popover-close-btn { color: var(--ink-400, #A1A1AA); width: 36px; height: 34px; }
+.arceo-tour .driver-popover-close-btn:hover, .arceo-tour .driver-popover-close-btn:focus-visible { color: var(--ink-900); }
+.arceo-tour .driver-popover-footer { margin-top: 14px; gap: 8px; }
+.arceo-tour .driver-popover-progress-text { font-size: 12px; color: var(--ink-500, #71717A); }
+.arceo-tour .driver-popover-footer-btn {
+  font: inherit; font-size: 13px; font-weight: 500; line-height: 1;
+  padding: 8px 12px; border-radius: var(--radius-md); text-shadow: none;
+  border: 1px solid var(--line); background: var(--card); color: var(--ink-900);
+}
+/* Doubled class beats driver.css's own :hover/:focus-visible colours (which load after this). */
+.driver-popover.arceo-tour .driver-popover-footer-btn:focus-visible { background: var(--card); }
+.driver-popover.arceo-tour .driver-popover-next-btn,
+.driver-popover.arceo-tour .driver-popover-next-btn:focus-visible { background: var(--accent); border-color: var(--accent); color: #fff; }
+@media (hover: hover) {
+  .driver-popover.arceo-tour .driver-popover-prev-btn:hover { background: var(--accent-soft); }
+  .driver-popover.arceo-tour .driver-popover-next-btn:hover { background: var(--accent-ink); }
+}
+.arceo-tour .driver-popover-footer-btn:focus-visible,
+.arceo-tour .arceo-tour-skip:focus-visible { outline: 2px solid var(--border-focus); outline-offset: 2px; }
+.arceo-tour .arceo-tour-skip {
+  all: unset; cursor: pointer; font-size: 13px; color: var(--ink-500, #71717A); padding: 8px 4px; margin-right: auto;
+}
+.arceo-tour .arceo-tour-skip:hover { color: var(--ink-900); text-decoration: underline; }
