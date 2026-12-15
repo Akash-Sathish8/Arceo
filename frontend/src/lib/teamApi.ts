@@ -3,7 +3,7 @@
  * the "share outside the company" switch, and starter packs.
  */
 
-import { apiFetch } from "@/lib/api"
+import { API_BASE, apiFetch, getToken, logout } from "@/lib/api"
 import type { User } from "@/lib/types"
 
 export type LinkRole = "editor" | "viewer"
@@ -77,6 +77,20 @@ export const emailInvites = (emails: string[], role: LinkRole, o: { days?: 7 | 3
 export const emailOn = () => apiFetch<{ on: boolean }>("/api/auth/email", { skipLogoutOn401: true }).then((r) => r.on).catch(() => false)
 export const forgotPassword = (email: string) =>
   apiFetch<{ ok: boolean }>("/api/auth/forgot", { method: "POST", skipLogoutOn401: true, body: JSON.stringify({ email }) })
+/** Download the company's data (admin). JSON: everything; CSV: the prompts. */
+export async function downloadExport(format: "json" | "csv"): Promise<void> {
+  const res = await fetch(`${API_BASE}/api/team/export?format=${format}`, { headers: { Authorization: `Bearer ${getToken() ?? ""}` } })
+  if (!res.ok) throw new Error(res.status === 403 ? "Admins only." : "Couldn't export. Try again.")
+  const name = /filename="([^"]+)"/.exec(res.headers.get("content-disposition") ?? "")?.[1] ?? `arceo-export.${format}`
+  const url = URL.createObjectURL(await res.blob())
+  const a = Object.assign(document.createElement("a"), { href: url, download: name })
+  document.body.appendChild(a); a.click(); a.remove()
+  setTimeout(() => URL.revokeObjectURL(url), 1000)
+}
+/** Deletes the company, then signs out (the account is gone with it). */
+export const deleteCompany = (confirm: string) =>
+  apiFetch<{ deleted: boolean }>("/api/team/company/delete", { method: "POST", body: JSON.stringify({ confirm }) })
+    .then(() => logout())
 export const setRole = (id: string, role: Member["role"]) =>
   apiFetch<{ id: string; role: Member["role"] }>(`/api/team/${encodeURIComponent(id)}/role`, { method: "PUT", body: JSON.stringify({ role }) })
 export const revokeLink = (id: string) =>

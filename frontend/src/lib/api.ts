@@ -1,6 +1,6 @@
 import type { User } from "./types";
 
-const API_BASE: string =
+export const API_BASE: string =
   (import.meta as ImportMeta & { env: Record<string, string> }).env.VITE_API_URL ?? "";
 
 // LOW-005 (accepted risk): the JWT is kept in localStorage rather than an

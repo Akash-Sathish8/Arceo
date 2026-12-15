@@ -6,6 +6,7 @@
 
 import { takeAfterLogin } from "@/lib/afterLogin"
 import { emailOn, forgotPassword } from "@/lib/teamApi"
+import { siteUrl } from "@/lib/shareUrl"
 import { useEffect, useState } from "react"
 import { useNavigate, useSearchParams } from "react-router-dom"
 import { AlertCircle } from "lucide-react"
@@ -142,6 +143,11 @@ export default function PromptsAuth() {
             style={{ ...LINK_BTN, color: "var(--ink-900)", fontWeight: 600, textDecoration: "underline" }}>
             {mode === "signin" ? "Create an account" : "Sign in"}
           </button>
+        </p>
+        <p style={{ fontSize: 12, color: "var(--ink-400)", marginTop: 14, textAlign: "center" }}>
+          <a href={siteUrl("/trust")} target="_blank" rel="noreferrer" style={{ color: "inherit" }}>Trust</a>
+          {" · "}
+          <a href={siteUrl("/subprocessors")} target="_blank" rel="noreferrer" style={{ color: "inherit" }}>Subprocessors</a>
         </p>
       </div>
     </div>

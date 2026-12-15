@@ -15,6 +15,8 @@ export default function Footer() {
           <Link href="/security" className="hover:text-ink">Security</Link>
           <Link href="/cost" className="hover:text-ink">Cost</Link>
           <Link href="/book-demo" className="hover:text-ink">Book a demo</Link>
+          <Link href="/trust" className="hover:text-ink">Trust</Link>
+          <Link href="/subprocessors" className="hover:text-ink">Subprocessors</Link>
           {APP_URL && <a href={`${APP_URL}/login`} className="hover:text-ink">Sign in</a>}
         </nav>
       </div>

@@ -49,6 +49,13 @@ from authority.risk_classifier import classify_with_fallback
 
 import os
 import time
+
+# Our own loggers ("arceo.*": access log, team, jobs) speak at INFO. With no
+# handler set up (Vercel's Python runtime), Python prints WARNING and up only,
+# so the access log and the purge/email lines never reached the platform logs.
+if not logging.getLogger().handlers:
+    logging.basicConfig(level=logging.WARNING, format="%(levelname)s %(name)s %(message)s")
+logging.getLogger("arceo").setLevel(os.getenv("ARCEO_LOG_LEVEL", "INFO").upper())
 from collections import defaultdict
 
 from contextlib import asynccontextmanager
