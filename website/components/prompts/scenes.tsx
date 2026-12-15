@@ -1,7 +1,7 @@
 import { ArrowUp, Check } from "lucide-react";
 import { PANEL, a } from "@/components/explainer/anim";
 
-/* The four steps of using a library prompt, drawn with a real one:
+/* The four steps of using a prompt, drawn with one from the old starter set:
    "Summarize an article" (pr_c1b1527c91244fb9). Its costs are what the live
    checker returned for it on 2026-12-14 (POST /api/public/prompts/score, the
    article blank still empty, so they are a floor). */
@@ -18,7 +18,7 @@ export function PickScene() {
     <div className={PANEL}>
       <div className="flex items-center justify-between border-b px-4 py-3">
         <span className="text-[13px] font-semibold text-ink">Research & summaries</span>
-        <span className="text-[12px] text-ink-4">319 prompts</span>
+        <span className="text-[12px] text-ink-4">Your team</span>
       </div>
       <ul className="p-2">
         {rows.map((r, i) => (

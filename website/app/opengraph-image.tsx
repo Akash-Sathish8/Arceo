@@ -1,5 +1,5 @@
 import { ImageResponse } from "next/og";
-import { AGENTS, FORECAST, PROMPT_COUNT } from "@/lib/demo";
+import { AGENTS, FORECAST } from "@/lib/demo";
 
 // Social preview card. The figures come from lib/demo.ts, the same ones the
 // homepage's product window shows.
@@ -48,7 +48,7 @@ export default function OpengraphImage() {
           </div>
         </div>
 
-        {/* Figures from lib/demo.ts and the starter library */}
+        {/* Figures from lib/demo.ts and the app's send list (frontend/src/lib/agentTargets.ts) */}
         <div style={{ display: "flex", alignItems: "center", gap: 40 }}>
           <div style={{ display: "flex", flexDirection: "column" }}>
             <div style={{ display: "flex", fontSize: 34, fontWeight: 700, color: "#C2410C" }}>{`${AGENTS[1].score} / 100`}</div>
@@ -56,8 +56,8 @@ export default function OpengraphImage() {
           </div>
           <div style={{ display: "flex", width: 1, height: 52, background: "#E4E4E7" }} />
           <div style={{ display: "flex", flexDirection: "column" }}>
-            <div style={{ display: "flex", fontSize: 34, fontWeight: 700, color: "#09090B" }}>{PROMPT_COUNT}</div>
-            <div style={{ display: "flex", fontSize: 20, color: "#71717A" }}>ready-made prompts</div>
+            <div style={{ display: "flex", fontSize: 34, fontWeight: 700, color: "#09090B" }}>47</div>
+            <div style={{ display: "flex", fontSize: 20, color: "#71717A" }}>AI apps a prompt can go to</div>
           </div>
           <div style={{ display: "flex", width: 1, height: 52, background: "#E4E4E7" }} />
           <div style={{ display: "flex", flexDirection: "column" }}>

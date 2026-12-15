@@ -1,6 +1,8 @@
 /**
- * Prompt library (docs/prompts-rework-plan.md §3): ready-made prompts you can
- * send to your coding agent or AI app in one click.
+ * Prompt library (docs/prompts-rework-plan.md §3): the prompts a team saves and
+ * shares, sent to any AI app in one click. Every company starts with an empty
+ * library (decided 2026-12-14: no starter prompts; the old "Arceo Library"
+ * set is unpublished).
  *
  * Each card shows the title, one line on what it does, its category, what it
  * costs a month (the same basis on every card: see cardCost), and a Send button
@@ -141,11 +143,11 @@ export default function PromptLibrary() {
   // First visit: the tour, once the prompts are on screen (one of its steps points at a card).
   const userId = getUser()?.id
   const [tourDone, setTourDone] = useState(() => tourSeen(userId))
-  const tryOne = () => {
-    const first = shown[0]
-    navigate(first ? `/prompts/${first.id}` : canWrite ? "/prompts/new?example=1" : "/prompts")
-  }
-  const runTour = () => { setTourDone(true); startPromptsTour({ userId, onFinish: tryOne }) }
+  // The tour ends on a real first step: open a prompt if there is one, else write one.
+  const finish = shown[0]
+    ? { label: "Try one now", go: () => navigate(`/prompts/${shown[0].id}`) }
+    : canWrite ? { label: "Add your first prompt", go: () => navigate("/prompts/new") } : { label: "Done", go: () => {} }
+  const runTour = () => { setTourDone(true); startPromptsTour({ userId, doneLabel: finish.label, onFinish: finish.go }) }
   useEffect(() => {
     if (tourDone || items === null || error) return
     const t = setTimeout(runTour, 350)   // let the cards lay out first
@@ -157,7 +159,7 @@ export default function PromptLibrary() {
     <div style={{ padding: PAGE_PAD }}>
       <PageHeader
         title="Prompt library"
-        description="Ready-made prompts for everyday work. Pick one, fill in the blanks, and send it to ChatGPT, Claude or any AI app in one click."
+        description="Your team's prompts for everyday work. Fill in the blanks and send one to ChatGPT, Claude or any AI app in one click."
         actions={(
           <>
             <Button variant="ghost" icon={<Compass size={14} />} onClick={runTour}>Take the tour</Button>
@@ -212,8 +214,9 @@ export default function PromptLibrary() {
         <EmptyState
           icon={<ScrollText size={22} />}
           title={searching ? "No prompts match that" : items.length ? "Nothing in that category" : scope === "public" ? "No community prompts yet" : "No prompts yet"}
-          body={searching ? "Try fewer or different words, or write your own." : items.length ? "Try another category." :
-            <>Paste in something you ask an AI to do every week, or <Link to="/prompts/new?example=1">try an example</Link>.</>}
+          body={searching ? (canWrite ? "Try fewer or different words, or write your own." : "Try fewer or different words.") : items.length ? "Try another category." :
+            !canWrite ? "When your team saves prompts, they'll show up here." :
+            <>Save something you ask an AI to do every week, and your whole team can use it. Not sure where to start? <Link to="/prompts/new?example=1">Try an example</Link>.</>}
           action={items.length && !searching || !canWrite ? undefined : <Button onClick={() => navigate("/prompts/new")}>New prompt</Button>}
         />
       ) : (
