@@ -12,7 +12,7 @@ bcrypt>=5.0.0
 # 1.x removes the `temperature` parameter; risk_classifier.py:780/:840 document
 # the majority-vote determinism as resting on temperature=0, and the eval
 # fixtures are regenerated the same way. Stay on 0.x until that is decided.
-anthropic>=0.120.2,<1.0
+anthropic>=2.20.0,<3.0
 httpx>=0.28.1
 PyYAML>=6.0
 # Postgres migration (Phase 2): psycopg3 is the driver; SQLAlchemy is present
