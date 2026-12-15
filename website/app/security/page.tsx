@@ -6,14 +6,7 @@ import { GateScene, HandoffScene, ScoreScene, TestScene } from "@/components/sec
 
 /* Security = gating agents and securing workflows: each agent's blast radius,
    gates on its risky actions, checks on the handoffs between agents, and a
-   test run of the whole workflow (sources in components/security/scenes.tsx). How Arceo handles its own customers'
-   data is the short list underneath. Every line there is checked against the code:
-   - SDK capture: sdk/arceo/_capture.py report_llm_call (model, roles, tool names, usage; no content)
-   - audit chain: backend/db.py audit_entry_hash, alembic 0007 append-only
-   - companies: alembic 0002 row-level security on every tenant table
-   - keys: backend/vault.py, AES-256-GCM, a data key per credential, master key outside the DB
-   - hosting: docs/DEPLOYMENT_CONTRACT.md §9 (Vercel + Neon Postgres), Dockerfile
-   - review: docs/security/backend (2026-07-28), HIGH-001..004 fixed in PRs #124–#126 */
+   test run of the whole workflow (sources in components/security/scenes.tsx). */
 
 export const metadata: Metadata = {
   title: "Security",
@@ -49,15 +42,6 @@ const STEPS = [
   },
 ];
 
-const DETAILS = [
-  ["Your messages", "Arceo's SDK reports the model, the usage and the tools called. The messages go only to your AI provider."],
-  ["History", "Every change is recorded and linked to the one before, so no one can edit the past unnoticed."],
-  ["Other companies", "The database limits every query to your company."],
-  ["Keys you store", "Each one is encrypted with its own key (AES-256-GCM). A master key outside the database locks those."],
-  ["Hosting", "Vercel, with data in Postgres on Neon. Or run Arceo on your own servers from our Docker image."],
-  ["Last review", "July 2026. No critical issues. We fixed all four high-severity findings within days."],
-] as const;
-
 export default function SecurityPage() {
   return (
     <>
@@ -74,20 +58,6 @@ export default function SecurityPage() {
 
         <section className="container-site pb-16 sm:pb-24">
           <Explainer steps={STEPS} label="How Arceo gates agents and secures workflows, in four steps" />
-        </section>
-
-        <section aria-labelledby="data" className="border-t bg-white">
-          <div className="container-site grid gap-8 py-14 sm:py-16 lg:grid-cols-[minmax(0,4fr)_minmax(0,7fr)] lg:gap-14">
-            <h2 id="data" className="text-[22px] font-semibold tracking-[-0.02em] text-ink">How Arceo handles your data</h2>
-            <dl className="divide-y border-y">
-              {DETAILS.map(([term, text]) => (
-                <div key={term} className="grid gap-1 py-4 sm:grid-cols-[180px_minmax(0,1fr)] sm:gap-6">
-                  <dt className="text-[14px] font-semibold text-ink">{term}</dt>
-                  <dd className="text-[15px] leading-relaxed text-ink-2">{text}</dd>
-                </div>
-              ))}
-            </dl>
-          </div>
         </section>
       </main>
       <Footer />
