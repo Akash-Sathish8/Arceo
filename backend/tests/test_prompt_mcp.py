@@ -408,7 +408,7 @@ def test_find_with_no_match_lists_the_teams_newest(client):
     assert empty.startswith("Your team's Arceo library has no prompts yet")
     p = _prompt(client, me, title=f"Zebra memo {uuid.uuid4().hex[:6]}")
     text, err = _tool(client, me["key"], "find_prompts", {"what": f"nothing-like-{uuid.uuid4().hex}"})
-    assert not err and "newest instead" in text and f"(id: {p['id']})" in text
+    assert not err and "whole team library (1 you can see)" in text and f"(id: {p['id']})" in text
 
 
 def test_use_prompt_fills_values_and_rejects_huge_ones(client):
