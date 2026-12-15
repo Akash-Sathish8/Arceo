@@ -8483,7 +8483,7 @@ from prompts.workflow_router import router as _prompt_workflows_router  # noqa: 
 from prompts.battle_router import public_router as _battles_public_router  # noqa: E402
 from prompts.battle_router import router as _battles_router  # noqa: E402
 from prompts.workspace_router import router as _workspace_router  # noqa: E402
-from prompts.team_router import router as _team_router, invite_router as _team_invite_router  # noqa: E402
+from prompts.team_router import router as _team_router, invite_router as _team_invite_router, email_router as _team_email_router  # noqa: E402
 from prompts.similar_router import router as _prompts_similar_router  # noqa: E402
 from prompts.similar_router import public_router as _prompts_similar_public_router  # noqa: E402
 from prompts.agent_router import router as _prompts_agent_router  # noqa: E402
@@ -8505,6 +8505,7 @@ app.include_router(_battles_public_router)
 app.include_router(_workspace_router)
 app.include_router(_team_router)
 app.include_router(_team_invite_router)
+app.include_router(_team_email_router)
 # The agent-facing MCP endpoint, <api origin>/mcp. Registered here so it sits
 # before the SPA catch-all, which would otherwise answer GET /mcp with index.html.
 _mount_prompts_mcp(app)

@@ -5,7 +5,8 @@
  */
 
 import { takeAfterLogin } from "@/lib/afterLogin"
-import { useState } from "react"
+import { emailOn, forgotPassword } from "@/lib/teamApi"
+import { useEffect, useState } from "react"
 import { useNavigate, useSearchParams } from "react-router-dom"
 import { AlertCircle } from "lucide-react"
 import LogoMark, { ArceoWordmark } from "@/components/shared/LogoMark"
@@ -24,7 +25,11 @@ export default function PromptsAuth() {
   // ?mode=signin: sent here from the AI-app "Allow" page or a join link, where
   // making a new account would put the person in a new, empty company.
   const [params] = useSearchParams()
-  const [mode, setMode] = useState<"signup" | "signin">(params.get("mode") === "signin" ? "signin" : "signup")
+  const start = params.get("mode")
+  const [mode, setMode] = useState<"signup" | "signin" | "forgot">(start === "signin" || start === "forgot" ? start : "signup")
+  const [mailOn, setMailOn] = useState(false)
+  const [sentTo, setSentTo] = useState<string | null>(null)
+  useEffect(() => { void emailOn().then(setMailOn) }, [])
   const [email, setEmail] = useState("")
   const [password, setPassword] = useState("")
   const [busy, setBusy] = useState(false)
@@ -33,6 +38,14 @@ export default function PromptsAuth() {
   async function submit(e: React.FormEvent) {
     e.preventDefault()
     setError(null)
+    if (mode === "forgot") {
+      if (!email.trim()) { setError("Enter your email."); return }
+      setBusy(true)
+      try { await forgotPassword(email.trim()); setSentTo(email.trim()) }
+      catch (err) { setError(err instanceof Error && err.message ? err.message : "Something went wrong.") }
+      finally { setBusy(false) }
+      return
+    }
     if (!email.trim() || !password) { setError("Enter your email and a password."); return }
     if (mode === "signup" && password.length < 8) { setError("Password: 8+ characters."); return }
     setBusy(true)
@@ -70,23 +83,39 @@ export default function PromptsAuth() {
           <span style={{ fontSize: "var(--fs-small)", color: "var(--ink-400)", marginLeft: 4 }}>Prompts</span>
         </div>
         <h1 style={{ fontSize: "var(--fs-page)", fontWeight: 600, color: "var(--ink-900)", lineHeight: 1.25 }}>
-          {mode === "signup" ? "Your team's AI prompts" : "Welcome back"}
+          {mode === "signup" ? "Your team's AI prompts" : mode === "forgot" ? "Reset your password" : "Welcome back"}
         </h1>
         <p style={{ fontSize: "var(--fs-small)", color: "var(--ink-500)", marginTop: 8, lineHeight: 1.5 }}>
           {mode === "signup"
             ? "Save once. Send anywhere."
-            : "Sign in to your prompts."}
+            : mode === "forgot" ? "We'll email you a link." : "Sign in to your prompts."}
         </p>
-        <p style={{ fontSize: "var(--fs-small)", color: "var(--ink-500)", marginTop: 8, lineHeight: 1.5 }}>
-          {mode === "signup"
-            ? "Joining a team? Use your invite link."
-            : "No account? Ask your admin for an invite."}
-        </p>
+        {mode !== "forgot" && (
+          <p style={{ fontSize: "var(--fs-small)", color: "var(--ink-500)", marginTop: 8, lineHeight: 1.5 }}>
+            {mode === "signup"
+              ? "Joining a team? Use your invite link."
+              : "No account? Ask your admin for an invite."}
+          </p>
+        )}
         {error && (
           <div role="alert" style={{ display: "flex", gap: 8, alignItems: "flex-start", marginTop: 16, padding: "10px 12px", borderRadius: "var(--radius-md)", background: "var(--critical-bg)", color: "var(--critical)", fontSize: "var(--fs-small)" }}>
             <AlertCircle size={15} style={{ flexShrink: 0, marginTop: 1 }} /> {error}
           </div>
         )}
+        {mode === "forgot" && sentTo ? (
+          <p role="status" style={{ fontSize: "var(--fs-body)", color: "var(--ink-700)", marginTop: 20, lineHeight: 1.5 }}>
+            If {sentTo} has an account, a link is on its way. It works for an hour.
+          </p>
+        ) : mode === "forgot" ? (
+          <form onSubmit={submit} style={{ display: "flex", flexDirection: "column", gap: 14, marginTop: 20 }}>
+            <div>
+              <Label htmlFor="pa-email">Work email</Label>
+              <input id="pa-email" type="email" inputMode="email" autoComplete="username"
+                style={{ ...FIELD, height: 42 }} value={email} onChange={(e) => setEmail(e.target.value)} />
+            </div>
+            <Button type="submit" loading={busy} size="lg">Email me a link</Button>
+          </form>
+        ) : (
         <form onSubmit={submit} style={{ display: "flex", flexDirection: "column", gap: 14, marginTop: 20 }}>
           <div>
             {/* Sign-in takes whatever the account was created with (an email, or a
@@ -100,15 +129,25 @@ export default function PromptsAuth() {
             <input id="pa-pw" type="password" autoComplete={mode === "signup" ? "new-password" : "current-password"} style={{ ...FIELD, height: 42 }} value={password} onChange={(e) => setPassword(e.target.value)} />
           </div>
           <Button type="submit" loading={busy} size="lg">{mode === "signup" ? "Create account" : "Sign in"}</Button>
+          {mode === "signin" && mailOn && (
+            <button type="button" onClick={() => { setMode("forgot"); setError(null); setSentTo(null) }} style={LINK_BTN}>
+              Forgot password?
+            </button>
+          )}
         </form>
+        )}
         <p style={{ fontSize: "var(--fs-small)", color: "var(--ink-500)", marginTop: 18, textAlign: "center" }}>
-          {mode === "signup" ? "Already have an account? " : "New here? "}
-          <button type="button" onClick={() => { setMode(mode === "signup" ? "signin" : "signup"); setError(null) }}
-            style={{ border: 0, background: "none", padding: 0, color: "var(--ink-900)", fontWeight: 600, textDecoration: "underline", cursor: "pointer", fontSize: "inherit" }}>
-            {mode === "signup" ? "Sign in" : "Create an account"}
+          {mode === "signup" ? "Already have an account? " : mode === "forgot" ? "Remembered it? " : "New here? "}
+          <button type="button" onClick={() => { setMode(mode === "signin" ? "signup" : "signin"); setError(null) }}
+            style={{ ...LINK_BTN, color: "var(--ink-900)", fontWeight: 600, textDecoration: "underline" }}>
+            {mode === "signin" ? "Create an account" : "Sign in"}
           </button>
         </p>
       </div>
     </div>
   )
+}
+
+const LINK_BTN: React.CSSProperties = {
+  border: 0, background: "none", padding: 0, color: "var(--ink-500)", cursor: "pointer", fontSize: "var(--fs-small)", alignSelf: "center",
 }
