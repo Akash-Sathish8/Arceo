@@ -218,7 +218,7 @@ All endpoints under `/api/*` require a Bearer JWT in `Authorization` unless flag
 
 ## Database schema
 
-⚠️ **Postgres, not SQLite** (Neon in production; `DATABASE_URL`). Schema is owned by Alembic migrations in `backend/alembic/versions/` (0021 as of 2026-12-15); every org-scoped table has Postgres row-level security keyed on `app.current_org`. The table below is the original agent-product core and is not complete: the Prompts product adds `prompts`, `prompt_versions`, `prompt_workflows`, `battles`/`battle_entries`/`battle_votes`, `team_invites`, `prompt_agent_tokens`, `prompt_oauth_*`, `prompt_sends`, `prompt_usage`.
+⚠️ **Postgres, not SQLite** (Neon in production; `DATABASE_URL`). Schema is owned by Alembic migrations in `backend/alembic/versions/` (0022 as of 2026-12-15); every org-scoped table has Postgres row-level security keyed on `app.current_org`. The table below is the original agent-product core and is not complete: the Prompts product adds `prompts`, `prompt_versions`, `prompt_workflows`, `battles`/`battle_entries`/`battle_votes`, `team_invites`, `prompt_agent_tokens`, `prompt_oauth_*`, `prompt_sends`, `prompt_usage`; `site_leads` holds the website contact form (system-only RLS).
 
 Original core tables:
 
@@ -482,7 +482,7 @@ The brain owns the canonical Now/Next/Later. This is a Claude-facing summary; if
 
 **Hosted on Vercel as of 2026-09** (decision 2026-09-11: Vercel now, GCP later — see `docs/DEPLOYMENT_CONTRACT.md` §9 and `brain/Decisions/`). Two Vercel projects from this repo (`arceo-website` → arceoai.app, `arceo-platform` → app.arceoai.app), **production branch `carolinaDemo`** (not `dev`; changed 2026-11):
 
-- **Website** — Root Directory `website/`, Next.js auto-detected. Env: `NEXT_PUBLIC_SITE_URL`, `NEXT_PUBLIC_APP_URL`, `BACKEND_URL`, `ARCEO_CONTACT_EMAIL`, optional `ARCEO_DEMO_WEBHOOK`.
+- **Website** — Root Directory `website/`, Next.js auto-detected. Env: `NEXT_PUBLIC_SITE_URL`, `NEXT_PUBLIC_APP_URL`, `BACKEND_URL`, `ARCEO_CONTACT_EMAIL`, `SITE_LEAD_SECRET` (same value on the platform: the contact form stores each message in `site_leads`; read them with `python -m jobs.list_leads`), optional `RESEND_API_KEY` + `EMAIL_FROM` (emails each message to `ARCEO_CONTACT_EMAIL`), optional `ARCEO_DEMO_WEBHOOK`. `/book-demo?topic=security` is the security contact (`public/.well-known/security.txt` points there).
 - **Platform** — Root Directory = repo root; `vercel.json` defines **Vercel Services**: `frontend` (Vite SPA, service-scoped `/index.html` catch-all) + `backend` (FastAPI, `entrypoint: main:app`, Python on Fluid Compute). Top-level rewrites send `/api`, `/ws`, `/proxy`, `/mock`, plus the Prompts MCP/OAuth paths (`/mcp`, `/.well-known/*`, `/authorize`, `/token`, `/register`, `/revoke`) to the backend, everything else to the SPA — same origin, so `VITE_API_URL` stays unset.
 - **Data:** Neon Postgres (app runs as restricted `arceo_app` on the pooled URL; migrations run as owner on the unpooled URL — a deploy step, never on boot) + Upstash Redis (`REDIS_URL`, eviction OFF).
 - **Jobs:** `DISABLE_SNAPSHOT_SCHEDULER=true`; Vercel Crons hit four `CRON_SECRET`-gated `/api/internal/cron/*` endpoints (snapshot-forecasts, purge-llm-captures, purge-demo-orgs, weekly-digest) (503 when the secret is unset — the `python -m jobs.X` entrypoints remain canonical for GCP).

@@ -8513,6 +8513,8 @@ app.include_router(_workspace_router)
 app.include_router(_team_router)
 app.include_router(_team_invite_router)
 app.include_router(_team_email_router)
+from site_leads import router as _site_lead_router  # noqa: E402
+app.include_router(_site_lead_router)
 # The agent-facing MCP endpoint, <api origin>/mcp. Registered here so it sits
 # before the SPA catch-all, which would otherwise answer GET /mcp with index.html.
 _mount_prompts_mcp(app)
