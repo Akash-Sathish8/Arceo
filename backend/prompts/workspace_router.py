@@ -25,10 +25,12 @@ class WorkspaceUpdate(BaseModel):
 @router.get("")
 def get_workspace(user: dict = Depends(get_current_user)):
     with get_db() as conn:
-        row = conn.execute("SELECT workspace FROM organizations WHERE id = %s", (user.get("org_id"),)).fetchone()
+        row = conn.execute("SELECT workspace, name FROM organizations WHERE id = %s", (user.get("org_id"),)).fetchone()
     from .store import community_on
     # community: whether this company shares with, and sees, other companies' prompts.
-    return {"workspace": (row or {}).get("workspace") or "agents", "community": community_on(user.get("org_id"))}
+    # company: the name the admin set on the Team page (the sidebar shows it).
+    return {"workspace": (row or {}).get("workspace") or "agents", "community": community_on(user.get("org_id")),
+            "company": (row or {}).get("name")}
 
 
 @router.put("")

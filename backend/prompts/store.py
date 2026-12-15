@@ -310,11 +310,13 @@ def creator_profile(author_id: str) -> dict:
             forks = conn.execute(
                 "SELECT COUNT(*) AS n FROM prompts WHERE parent_id = ANY(%s)", (ids,)
             ).fetchone()["n"]
-        name_row = conn.execute("SELECT author_name FROM battle_entries WHERE author_id = %s LIMIT 1",
-                                (author_id,)).fetchone()
+        # Comparisons count only from companies that share outside themselves (0021).
+        shared = "arceo_org_shares_outside(b.org_id)"
+        name_row = conn.execute("SELECT e.author_name FROM battle_entries e JOIN battles b ON b.id = e.battle_id "
+                                f"WHERE e.author_id = %s AND {shared} LIMIT 1", (author_id,)).fetchone()
         closed = conn.execute(
             "SELECT DISTINCT b.id FROM battles b JOIN battle_entries e ON e.battle_id = b.id "
-            "WHERE e.author_id = %s AND b.status = 'closed'", (author_id,)).fetchall()
+            f"WHERE e.author_id = %s AND b.status = 'closed' AND {shared}", (author_id,)).fetchall()
         wins = 0
         for b in closed:
             entries = [hydrate(e) for e in conn.execute(

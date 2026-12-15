@@ -136,7 +136,7 @@ export default function JoinTeam() {
     )
   } else {
     title = `Join ${info.company}`
-    lede = `${info.invited_by ? `From ${info.invited_by}. ` : ""}${ROLE_WORDS[info.role ?? ""] ?? ""}`
+    lede = `${info.invited_by ? `From ${info.invited_by}. ` : ""}${ROLE_WORDS[info.role ?? ""] ?? ""}${info.email_domain ? ` Use your @${info.email_domain} email.` : ""}`
     body = (
       <>
         <form onSubmit={submit} style={FORM}>

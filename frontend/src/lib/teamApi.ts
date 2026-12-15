@@ -19,6 +19,8 @@ export interface TeamLink {
   use_count: number
   max_uses: number
   state: "active" | "off" | "expired" | "full"
+  /** Only emails at this domain can join with it. */
+  email_domain?: string | null
   /** Only in the create response: the link can't be shown again. */
   token?: string
 }
@@ -39,6 +41,7 @@ export interface LinkInfo {
   invited_by: string | null
   role: LinkRole | null
   email?: string | null
+  email_domain?: string | null
   signed_in_as?: string
   already_member?: boolean
   can_move?: boolean
@@ -58,8 +61,14 @@ export const removeMember = (id: string) => apiFetch<unknown>(`/api/team/${encod
 export const restoreMember = (id: string) => apiFetch<unknown>(`/api/team/${encodeURIComponent(id)}/restore`, { method: "POST" })
 
 export const listLinks = () => apiFetch<{ links: TeamLink[] }>("/api/team/links").then((r) => r.links)
-export const createLink = (role: LinkRole, note?: string) =>
-  apiFetch<TeamLink>("/api/team/links", { method: "POST", body: JSON.stringify({ role, note: note || null }) })
+export interface LinkOptions { days?: 7 | 30; maxUses?: 25 | 100 | 250; emailDomain?: string; note?: string }
+export const createLink = (role: LinkRole, o: LinkOptions = {}) =>
+  apiFetch<TeamLink>("/api/team/links", {
+    method: "POST",
+    body: JSON.stringify({ role, note: o.note || null, days: o.days ?? 7, max_uses: o.maxUses ?? 25, email_domain: o.emailDomain?.trim() || null }),
+  })
+export const setRole = (id: string, role: Member["role"]) =>
+  apiFetch<{ id: string; role: Member["role"] }>(`/api/team/${encodeURIComponent(id)}/role`, { method: "PUT", body: JSON.stringify({ role }) })
 export const revokeLink = (id: string) =>
   apiFetch<unknown>(`/api/team/links/${encodeURIComponent(id)}/revoke`, { method: "POST" })
 export const makeResetLink = (userId: string) =>

@@ -39,9 +39,9 @@ import {
 import type { LucideIcon } from "lucide-react";
 import LogoMark, { ArceoWordmark } from "@/components/shared/LogoMark";
 import { apiFetch, isLoggedIn, getUser, logout } from "@/lib/api";
-import { deriveOrgName } from "@/lib/orgName";
+import { deriveOrgName, isDemoSession } from "@/lib/orgName";
 import { useSidebarStore } from "@/store/sidebar";
-import { usePromptsMode } from "@/store/workspace";
+import { usePromptsMode, useWorkspaceStore } from "@/store/workspace";
 
 const MORE = "More tools";
 
@@ -66,7 +66,11 @@ export default function Sidebar({ drawer = false }: { drawer?: boolean }): React
   const toggle = useSidebarStore((s) => s.toggle);
   const setMobileOpen = useSidebarStore((s) => s.setMobileOpen);
   const user = getUser() as { email?: string } | null;
-  const orgName = deriveOrgName(user?.email);
+  // The name the admin set on the Team page; the email domain until it loads.
+  const company = useWorkspaceStore((s) => s.company);
+  const loadWorkspace = useWorkspaceStore((s) => s.load);
+  useEffect(() => { if (company === null && isLoggedIn()) void loadWorkspace(); }, [company, loadWorkspace]);
+  const orgName = isDemoSession() ? deriveOrgName(user?.email) : company || deriveOrgName(user?.email);
   const initial = (user?.email?.[0] ?? "A").toUpperCase();
   // The simple Prompts app shows only what a Prompts customer uses.
   const prompts = usePromptsMode();

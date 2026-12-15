@@ -15,7 +15,7 @@ import { Button } from "@/components/ui/Button"
 import { CARD, EYEBROW, FIELD, PAGE_PAD, Pill } from "@/components/prompts/ui"
 import { getUser } from "@/lib/api"
 import {
-  createLink, getCompany, joinUrl, renameCompany, listLinks, listMembers, makeResetLink, removeMember, restoreMember, revokeLink, setSharing,
+  createLink, getCompany, joinUrl, renameCompany, listLinks, listMembers, makeResetLink, removeMember, restoreMember, revokeLink, setRole, setSharing,
   type LinkRole, type Member, type TeamLink,
 } from "@/lib/teamApi"
 import { useWorkspaceStore } from "@/store/workspace"
@@ -53,7 +53,10 @@ export default function PromptsTeam() {
   const [members, setMembers] = useState<Member[] | null>(null)
   const [links, setLinks] = useState<TeamLink[] | null>(null)
   const [error, setError] = useState<string | null>(null)
-  const [role, setRole] = useState<LinkRole>("editor")
+  const [role, setLinkRole] = useState<LinkRole>("editor")
+  const [size, setSize] = useState<25 | 100 | 250>(25)
+  const [days, setDays] = useState<7 | 30>(7)
+  const [domain, setDomain] = useState("")
   const [fresh, setFresh] = useState<string | null>(null)
   const [reset, setReset] = useState<{ id: string; url: string; email: string } | null>(null)
   const [removing, setRemoving] = useState<string | null>(null)
@@ -76,7 +79,7 @@ export default function PromptsTeam() {
   }
 
   const makeLink = () => run("link", async () => {
-    const l = await createLink(role)
+    const l = await createLink(role, { maxUses: size, days, emailDomain: domain })
     setFresh(joinUrl(l.token!))
     copy(joinUrl(l.token!), "Invite link copied")
     refresh()
@@ -111,16 +114,35 @@ export default function PromptsTeam() {
       <section style={{ ...CARD, padding: "18px 20px", marginBottom: 16 }} data-tour="invite">
         <h2 style={H2}><Link2 size={16} /> Invite people</h2>
         <p style={P}>
-          One link, up to 25 people, 7 days.
+          One link for your whole team.
         </p>
         <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center", marginTop: 12 }}>
           <label htmlFor="tm-role" style={{ fontSize: "var(--fs-small)", color: "var(--ink-700)" }}>Role</label>
-          <select id="tm-role" value={role} onChange={(e) => setRole(e.target.value as LinkRole)} style={{ ...FIELD, width: "auto", minWidth: 220 }}>
+          <select id="tm-role" value={role} onChange={(e) => setLinkRole(e.target.value as LinkRole)} style={{ ...FIELD, width: "auto", minWidth: 220 }}>
             <option value="editor">Editor: use, write, share</option>
             <option value="viewer">Viewer: use only</option>
           </select>
           <Button size="lg" loading={busy === "link"} onClick={makeLink}>Get invite link</Button>
         </div>
+        <details style={{ marginTop: 10 }}>
+          <summary style={{ cursor: "pointer", fontSize: "var(--fs-small)", color: "var(--ink-700)" }}>Link options</summary>
+          <div style={{ display: "flex", gap: 10, flexWrap: "wrap", alignItems: "center", marginTop: 10 }}>
+            <label style={OPT}>People
+              <select aria-label="How many people" value={size} onChange={(e) => setSize(Number(e.target.value) as 25 | 100 | 250)} style={{ ...FIELD, width: "auto" }}>
+                <option value={25}>Up to 25</option><option value={100}>Up to 100</option><option value={250}>Up to 250</option>
+              </select>
+            </label>
+            <label style={OPT}>Lasts
+              <select aria-label="How long it works" value={days} onChange={(e) => setDays(Number(e.target.value) as 7 | 30)} style={{ ...FIELD, width: "auto" }}>
+                <option value={7}>7 days</option><option value={30}>30 days</option>
+              </select>
+            </label>
+            <label style={OPT}>Only emails at
+              <input aria-label="Only emails at this domain" placeholder="acme.com (optional)" value={domain}
+                onChange={(e) => setDomain(e.target.value)} style={{ ...FIELD, width: 190 }} />
+            </label>
+          </div>
+        </details>
         {fresh && <FreshLink url={fresh} note="Copied. Shown once." />}
         {live.length > 0 && (
           <div style={{ marginTop: 16 }}>
@@ -129,7 +151,7 @@ export default function PromptsTeam() {
               <div key={l.id} style={ROW}>
                 <span style={{ flex: 1, minWidth: 0 }}>
                   {ROLE_LABEL[l.role]} link{l.created_by ? ` from ${l.created_by}` : ""}
-                  <span style={{ color: "var(--ink-500)" }}> · {l.use_count} of {l.max_uses} used · until {day(l.expires_at)}</span>
+                  <span style={{ color: "var(--ink-500)" }}> · {l.use_count} of {l.max_uses} used · until {day(l.expires_at)}{l.email_domain ? ` · @${l.email_domain} only` : ""}</span>
                 </span>
                 <Button size="sm" variant="ghost" loading={busy === l.id} onClick={() => run(l.id, async () => { await revokeLink(l.id); toast("Link off"); refresh() })}>Turn off</Button>
               </div>
@@ -153,7 +175,18 @@ export default function PromptsTeam() {
                 {m.name && <span style={{ color: "var(--ink-500)" }}> {m.email}</span>}
                 {m.is_self && <span style={{ color: "var(--ink-500)" }}> (you)</span>}
               </span>
-              <Pill>{m.active ? ROLE_LABEL[m.role] ?? m.role : "Removed"}</Pill>
+              {m.active && !m.is_self ? (
+                <select aria-label={`Role for ${m.name || m.email}`} value={m.role} disabled={busy === `role${m.id}`}
+                  onChange={(e) => {
+                    const next = e.target.value as Member["role"]
+                    void run(`role${m.id}`, async () => { await setRole(m.id, next); toast(`Now ${ROLE_LABEL[next].toLowerCase()}`); refresh() })
+                  }}
+                  style={{ ...FIELD, width: "auto", height: 30, padding: "0 8px", fontSize: "var(--fs-small)" }}>
+                  <option value="admin">Admin</option><option value="editor">Editor</option><option value="viewer">Viewer</option>
+                </select>
+              ) : (
+                <Pill>{m.active ? ROLE_LABEL[m.role] ?? m.role : "Removed"}</Pill>
+              )}
               {!m.is_self && m.active && removing !== m.id && (
                 <>
                   <Button size="sm" variant="ghost" loading={busy === `r${m.id}`} onClick={() => run(`r${m.id}`, async () => {
@@ -191,7 +224,7 @@ export default function PromptsTeam() {
       <div>
         <h2 style={H2}>Company name</h2>
         <p style={P}>Shown on invite links.</p>
-        <form onSubmit={(e) => { e.preventDefault(); if (company?.trim()) void run("name", async () => { const r = await renameCompany(company); setCompany(r.name); setSavedName(r.name); toast("Saved") }) }}
+        <form onSubmit={(e) => { e.preventDefault(); if (company?.trim()) void run("name", async () => { const r = await renameCompany(company); setCompany(r.name); setSavedName(r.name); useWorkspaceStore.getState().setCompany(r.name); toast("Saved") }) }}
           style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 12 }}>
           <input aria-label="Company name" value={company ?? ""} maxLength={80} onChange={(e) => setCompany(e.target.value)}
             style={{ ...FIELD, flex: "1 1 220px", maxWidth: 360 }} />
@@ -216,6 +249,7 @@ export default function PromptsTeam() {
   )
 }
 
+const OPT: React.CSSProperties = { display: "inline-flex", gap: 6, alignItems: "center", fontSize: "var(--fs-small)", color: "var(--ink-700)" }
 const H2: React.CSSProperties = { display: "flex", alignItems: "center", gap: 8, fontSize: 18, fontWeight: 600, margin: 0, color: "var(--ink-900)" }
 const P: React.CSSProperties = { fontSize: 15, color: "var(--ink-500)", lineHeight: 1.5, margin: "6px 0 0" }
 const ROW: React.CSSProperties = {

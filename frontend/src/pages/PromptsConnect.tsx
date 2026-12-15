@@ -136,6 +136,8 @@ const TRY_SAYING = [
 export default function PromptsConnect() {
   const url = mcpUrl()
   const isAdmin = (getUser()?.role ?? "") === "admin"
+  // Keys are for editors and admins (the server refuses viewers).
+  const canMakeKey = (getUser()?.role ?? "viewer") !== "viewer"
   const [tab, setTab] = useState<AppTab>("claude")
   useWalkthrough("connect")
   const [everyone, setEveryone] = useState(false)
@@ -255,7 +257,7 @@ export default function PromptsConnect() {
             </div>
           )}
 
-          {tab === "coding" && (
+          {tab === "coding" && canMakeKey && (
             <div style={{ marginTop: 14, borderTop: "1px solid var(--line-soft)", paddingTop: 12 }}>
               {!showKey ? (
                 <button type="button" onClick={() => setShowKey(true)}
