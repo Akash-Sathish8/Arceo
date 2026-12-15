@@ -1,21 +1,39 @@
-fastapi==0.141.1
+# fastapi 0.115.0 caps starlette <0.39.0, below the CVE-2024-47874 fix (multipart
+# DoS, fixed 0.40.0). Bump within the 0.115.x line so starlette>=0.40.0 resolves
+# (LOW-014). Patch-level bump — no API changes.
+fastapi>=0.115.6,<0.116
+starlette>=0.40.0,<0.42.0
 uvicorn[standard]==0.52.1
-pydantic==2.9.2
+# mcp 1.x needs pydantic>=2.11 (2.9.2 was the old pin); full suite re-run clean on this.
+pydantic==2.14.3
 networkx>=3.6.1
 pyjwt>=2.13.0
 python-dotenv>=1.0.0
 bcrypt>=5.0.0
-anthropic>=0.122.0
+# 1.x removes the `temperature` parameter; risk_classifier.py:780/:840 document
+# the majority-vote determinism as resting on temperature=0, and the eval
+# fixtures are regenerated the same way. Stay on 0.x until that is decided.
+anthropic>=0.120.2,<1.0
 httpx>=0.28.1
 PyYAML>=6.0
 # Postgres migration (Phase 2): psycopg3 is the driver; SQLAlchemy is present
 # only as Alembic's dependency — the app does NOT use the ORM.
 psycopg[binary]>=3.1
 psycopg-pool>=3.2
-alembic>=1.19.1
+alembic>=1.18.5
 sqlalchemy>=2.0
+# SQLAlchemy pulls greenlet only on Linux/x86_64 (a platform_machine marker), so a
+# lock generated on macOS omits it and CI's --require-hashes install fails. Pin it
+# explicitly so both locks carry it (with hashes) on every platform.
+greenlet>=3
 # Cross-worker shared state (Phase 3): rate limits, live-trace pub/sub,
 # scheduler leader lock, notification dedup.
 redis>=8.1.0
 # Credential vault (Phase 2): AES-256-GCM envelope encryption.
 cryptography>=50.0.0
+# Prompts: the MCP server agents connect to (/mcp). Pinned to the 1.x line on purpose:
+# mcp 2.x renamed FastMCP to MCPServer and pulls httpx2/opentelemetry; 1.30.0 is the
+# newest release with mcp.server.fastmcp and works within fastapi<0.116/starlette<0.42.
+mcp==1.30.0
+# Prompts: Snowball English stemmer for prompt matching (pure Python, no deps).
+snowballstemmer==3.1.1

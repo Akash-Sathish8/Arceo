@@ -271,7 +271,11 @@ def fire_block_notification(agent_id: str, tool: str, action: str, reason: str):
             row = conn.execute("SELECT * FROM workspace_settings WHERE org_id = %s", (org_id,)).fetchone()
         if not row or not row["notify_on_block"]:
             return
-        slack_url = row["slack_webhook_url"] or ""
+        # MED-014: the column may hold ciphertext in slack_webhook_url_enc now
+        # (SELECT * above already fetches both). encryption.read prefers the enc
+        # column and falls back to plaintext, so this works either way.
+        import encryption
+        slack_url = encryption.read(row, "slack_webhook_url") or ""
         if not slack_url:
             return
         # Cross-worker dedup: the same BLOCK evaluated on two workers should
@@ -284,7 +288,6 @@ def fire_block_notification(agent_id: str, tool: str, action: str, reason: str):
                 return
         except Exception:
             pass
-        import httpx
         payload = {
             "blocks": [
                 {
@@ -296,7 +299,11 @@ def fire_block_notification(agent_id: str, tool: str, action: str, reason: str):
                 }
             ]
         }
-        httpx.post(slack_url, json=payload, timeout=4)
+        # MED-010: this fires on every BLOCK with a URL an org admin supplied, so it
+        # goes through the guarded egress path — host allowlist, no internal targets,
+        # connection pinned to the vetted IP, redirects refused.
+        import egress
+        egress.post_webhook(slack_url, payload)
     except Exception:
         pass  # Never let notification failures break enforcement
 
@@ -399,7 +406,7 @@ def enforce_check(agent_id: str, tool: str, action: str, params: dict = None, se
             status = "EXECUTED"
 
         if unevaluable:
-            detail = f"unevaluable policy {matched_policy.get('id')} — conditions could not be evaluated; failing closed"
+            detail = f"unevaluable policy {matched_policy.get('id')}. We could not evaluate the conditions, so this failed closed"
         elif matched_policy:
             detail = matched_policy["reason"]
         elif deny_by_default:
@@ -418,9 +425,9 @@ def enforce_check(agent_id: str, tool: str, action: str, params: dict = None, se
         if matched_policy:
             message = detail if unevaluable else matched_policy["reason"]
         elif deny_by_default:
-            message = "Blocked — no policy matched and this agent is deny-by-default"
+            message = "Blocked. No policy matched and this agent is deny-by-default."
         else:
-            message = "Action allowed — no matching policy"
+            message = "Action allowed. No policy matched it."
 
         return {
             "decision": effect,

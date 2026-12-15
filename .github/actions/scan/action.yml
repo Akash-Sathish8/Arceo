@@ -12,7 +12,9 @@ inputs:
   api-url:
     description: 'Arceo backend base URL'
     required: false
-    default: 'https://api.arceo.dev'
+    # No default: api.arceo.dev has never had a DNS record. Point this at your
+    # own instance.
+    default: ''
   threshold:
     description: 'Fail build if max blast radius exceeds this (0-100)'
     required: false
@@ -38,14 +40,15 @@ runs:
   using: 'composite'
   steps:
     - name: Set up Python
-      uses: actions/setup-python@v5
+      uses: actions/setup-python@f677139bbe7f9c59b41e40162b753c062f5d49a3  # v5.2.0
       with:
         python-version: '3.11'
 
-    - name: Install dependencies
-      shell: bash
-      run: pip install --quiet httpx
-
+    # MED-018: there is deliberately no dependency-install step. run.py uses only
+    # the standard library, so nothing is fetched from PyPI inside the customer's
+    # CI — where their ARCEO_API_KEY and a GITHUB_TOKEN are both in scope. The
+    # previous `pip install --quiet httpx` was unpinned and unhashed, i.e. it ran
+    # whatever the index served at that moment, in someone else's pipeline.
     - name: Run Arceo scan
       shell: bash
       env:

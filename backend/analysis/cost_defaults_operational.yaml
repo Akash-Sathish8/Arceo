@@ -10,7 +10,7 @@
 # Surfaced in forecast responses so the UI can show an accurate
 # "last calibrated" date instead of a hardcoded string. Update when the
 # YAML body is materially recalibrated.
-last_calibrated: "2026-07-12"
+last_calibrated: "2026-08-09"
 
 # ──────────────────────────────────────────────────────────────────────────
 # 1. LLM model pricing (USD per million tokens)
@@ -18,7 +18,90 @@ last_calibrated: "2026-07-12"
 # Anthropic prices verified against the live model catalog on 2026-07-03
 # (opus-4-8 $5/$25, sonnet-4-6 $3/$15, haiku-4-5 $1/$5) — do not "fix" the
 # Opus ratio to the historical 5x-of-Sonnet; the 4.8 repricing is real.
+# Re-verified 2026-08-09 against every vendor's own pricing page: all eight
+# Anthropic rows were correct; seven non-Anthropic rows were not (see their
+# inline notes) and six missing models were added.
+#
+# ── OPTIONAL: `status: retired` — do not RECOMMEND this model ───────────────
+# A row with `status: retired` is still priced normally, because historical
+# captured calls that used it must still reprice correctly. What it stops is the
+# model being offered as a cost lever or counted as a switching option.
+#
+# The test is "would we tell a customer to move ONTO this?", NOT "does the
+# endpoint still respond". So it covers deprecated-but-still-served models
+# (o1, the deepseek-chat/reasoner aliases, the grok-3 slug that redirects to
+# grok-4.3) as well as ones the vendor has removed outright. Recommending any of
+# them is telling a customer to migrate onto something being sunset.
+#
+# Before this existed the retirements were prose comments only, so nothing could
+# read them: gemini-1-5-flash (retired by Google, unlisted on their pricing page)
+# is the SECOND CHEAPEST row in this file, and the budget-fit recommender picks
+# the cheapest model when nothing fits the budget.
+
+# ── OPTIONAL: `effective_price` — a rate that varies over TIME ──────────────
+# A row's input_per_mtok/output_per_mtok are the STICKER rate. A row may also
+# carry a dated promotional rate:
+#
+#   effective_price:
+#     input_per_mtok: 2.00
+#     output_per_mtok: 10.00
+#     until: "2026-08-31"     # INCLUSIVE — last day the rate applies
+#
+# The two are used for different questions and must not be conflated:
+#   · FORECASTS price at sticker — they are about money not yet spent, and a
+#     promo that expires must not be projected into next month.
+#   · OBSERVED calls ("what did we actually spend") reprice at effective_price
+#     when the call's own date falls on or before `until`.
+# See _effective_rates() in analysis/spend_forecast.py. An org's NEGOTIATED rate
+# always wins over a public promo — load_defaults() drops this block for any
+# model that org has overridden.
+
+# ── OPTIONAL: `price_tiers` — a rate that varies by PROMPT LENGTH ───────────
+# The second half of "a rate that varies along a dimension". Where
+# `effective_price` keys on a date, this keys on the size of the request:
+#
+#   price_tiers:
+#     - above_input_tokens: 200000    # the LARGEST prompt still billed at the
+#       input_per_mtok: 2.50          # row's base rate; 200001+ uses these
+#       output_per_mtok: 15.00
+#
+# Both vendors that do this bill EVERY token in the request at the higher rate
+# once the prompt crosses — it is a step, not a marginal schedule, so the tier
+# is chosen once per call and applied to input and output together.
+#
+# ⚠️ The boundary is NOT the same on both vendors, and the difference is real:
+#   Google  "≤ 200k" gets the low rate  →  above_input_tokens: 200000
+#   xAI     "< 200k" gets the low rate  →  above_input_tokens: 199999
+# The off-by-one is theirs, not ours. Encoding it per row is why this is a
+# number on the row rather than a constant in the code.
+#
+# `cache_discount` is deliberately NOT tiered. Verified 2026-08-27 against both
+# vendors' own pages: every tiered row's cached-input price scales by exactly
+# the same factor as its input price (grok-4-5 $0.30→$0.60 against $2.00→$4.00;
+# gemini-2-5-pro $0.125→$0.25 against $1.25→$2.50), so the RATIO is invariant
+# and scaling it too would double-count. Pinned by test_price_length_tiers.
+#
+# ⚠️ UNLIKE the time dimension, this applies to FORECASTS as well as observed
+# spend. A promo that expires must not be projected forward, so `effective_price`
+# is withheld from forward-looking callers. Prompt length is not like that: a
+# long-context agent is billed at the high tier today and will be next month too,
+# and both sides of the forecast already know the token count. Withholding it
+# here would be the under-forecast, not the fix for it.
+#
+# ⚠️ A row must not carry BOTH `effective_price` and `price_tiers`. No vendor
+# currently prices along both dimensions at once, so their interaction would be
+# invented rather than sourced. test_price_hygiene fails the build for it.
 models:
+  # Added 2026-08-09: Opus 5 is the current Opus and was absent entirely, so an
+  # agent declaring it fell through to family-matching.
+  claude-opus-5:
+    input_per_mtok: 5.00
+    output_per_mtok: 25.00
+    cache_discount: 0.90
+    # Same static-tier assumption as opus-4-8 — see the note on that row.
+    tokenizer_inflation: 1.35
+    source_url: https://platform.claude.com/docs/en/pricing
+    verified_on: "2026-08-09"
   claude-opus-4-8:
     input_per_mtok: 5.00
     output_per_mtok: 25.00
@@ -57,11 +140,22 @@ models:
     source_url: https://platform.claude.com/docs/en/pricing
     verified_on: "2026-07-12"
   claude-sonnet-5:
-    # Sticker price. Anthropic runs INTRO pricing of $2/$10 through 2026-08-31,
-    # so bills land ~33% below this until then; we price at sticker so forecasts
-    # don't silently jump when the promo lapses. Revisit after 2026-08-31.
+    # STICKER price — what a forecast must project, because a forecast is about
+    # money not yet spent and the promo below expires. Anthropic's INTRO rate of
+    # $2/$10 runs through 2026-08-31; `effective_price` carries it so OBSERVED
+    # calls are repriced at what was actually billed. Pricing at sticker on both
+    # sides overstated money already spent by 50% ($3 charged where $2 was billed
+    # — equivalently, the real bill lands 33% below sticker).
     input_per_mtok: 3.00
     output_per_mtok: 15.00
+    effective_price:
+      input_per_mtok: 2.00
+      output_per_mtok: 10.00
+      # INCLUSIVE — the last day the promo applies. A call on 2026-08-31 bills at
+      # $2/$10; one on 2026-09-01 bills at sticker.
+      until: "2026-08-31"
+      source_url: https://platform.claude.com/docs/en/pricing
+      verified_on: "2026-08-26"
     cache_discount: 0.90
     # Sonnet 5 moved to the opus-4-7/4-8 tokenizer (~30% more tokens than 4.6
     # for the same text) — same unverified static-tier inflation as opus.
@@ -99,6 +193,34 @@ models:
     tokenizer_inflation: 1.0
     source_url: https://developers.openai.com/api/docs/models/gpt-5
     verified_on: "2026-07-12"
+  # Added 2026-08-09. These three previously had no row, so they longest-prefix
+  # matched bare `gpt-5` ($1.25/$10) and were priced 12x UNDER (-pro), 5x over
+  # (-mini) and 25x over (-nano) — at HIGH confidence, since a prefix match
+  # counts as recognized. Rates are read from OpenAI's pricing page, NOT
+  # inferred from the gpt-5.4/5.5 siblings: the sibling -pro rows are
+  # $30/$180, and gpt-5-pro is $15/$120, so inference would have been 2x wrong.
+  gpt-5-pro:
+    input_per_mtok: 15.00
+    output_per_mtok: 120.00
+    # No cached-input rate published for the -pro tier.
+    cache_discount: 0.0
+    tokenizer_inflation: 1.0
+    source_url: https://developers.openai.com/api/docs/pricing
+    verified_on: "2026-08-09"
+  gpt-5-mini:
+    input_per_mtok: 0.25
+    output_per_mtok: 2.00
+    cache_discount: 0.90
+    tokenizer_inflation: 1.0
+    source_url: https://developers.openai.com/api/docs/pricing
+    verified_on: "2026-08-09"
+  gpt-5-nano:
+    input_per_mtok: 0.05
+    output_per_mtok: 0.40
+    cache_discount: 0.90
+    tokenizer_inflation: 1.0
+    source_url: https://developers.openai.com/api/docs/pricing
+    verified_on: "2026-08-09"
   # gpt-5.x flagships (added 2026-07-12; cached input bills at 10% → 0.90).
   gpt-5-6-sol:
     input_per_mtok: 5.00
@@ -108,19 +230,21 @@ models:
     source_url: https://developers.openai.com/api/docs/pricing
     verified_on: "2026-07-12"
   gpt-5-6-terra:
-    input_per_mtok: 2.50
-    output_per_mtok: 15.00
+    # Was 2.50/15.00 (25% over) until re-verified 2026-08-09.
+    input_per_mtok: 2.00
+    output_per_mtok: 12.00
     cache_discount: 0.90
     tokenizer_inflation: 1.0
     source_url: https://developers.openai.com/api/docs/pricing
-    verified_on: "2026-07-12"
+    verified_on: "2026-08-09"
   gpt-5-6-luna:
-    input_per_mtok: 1.00
-    output_per_mtok: 6.00
+    # Was 1.00/6.00 — 5x over — until re-verified 2026-08-09.
+    input_per_mtok: 0.20
+    output_per_mtok: 1.20
     cache_discount: 0.90
     tokenizer_inflation: 1.0
     source_url: https://developers.openai.com/api/docs/pricing
-    verified_on: "2026-07-12"
+    verified_on: "2026-08-09"
   gpt-5-5:
     input_per_mtok: 5.00
     output_per_mtok: 30.00
@@ -131,10 +255,12 @@ models:
   gpt-5-5-pro:
     input_per_mtok: 30.00
     output_per_mtok: 180.00
-    cache_discount: 0.90
+    # OpenAI publishes NO cached-input rate for the -pro tier (verified
+    # 2026-08-09); the previous 0.90 assumed a 90% discount that isn't offered.
+    cache_discount: 0.0
     tokenizer_inflation: 1.0
     source_url: https://developers.openai.com/api/docs/pricing
-    verified_on: "2026-07-12"
+    verified_on: "2026-08-09"
   gpt-5-4:
     input_per_mtok: 2.50
     output_per_mtok: 15.00
@@ -159,10 +285,11 @@ models:
   gpt-5-4-pro:
     input_per_mtok: 30.00
     output_per_mtok: 180.00
-    cache_discount: 0.90
+    # No cached-input rate on the -pro tier — see gpt-5-5-pro.
+    cache_discount: 0.0
     tokenizer_inflation: 1.0
     source_url: https://developers.openai.com/api/docs/pricing
-    verified_on: "2026-07-12"
+    verified_on: "2026-08-09"
   gpt-4o:
     input_per_mtok: 2.50
     output_per_mtok: 10.00
@@ -180,10 +307,16 @@ models:
   gemini-2-5-pro:
     input_per_mtok: 1.25
     output_per_mtok: 10.00
+    # Google prices ">200k" at double input and 1.5x output. Cached input moves
+    # with it ($0.125 -> $0.25), leaving cache_discount unchanged at 0.90.
+    price_tiers:
+      - above_input_tokens: 200000
+        input_per_mtok: 2.50
+        output_per_mtok: 15.00
     cache_discount: 0.90
     tokenizer_inflation: 1.0
     source_url: https://ai.google.dev/gemini-api/docs/pricing
-    verified_on: "2026-07-12"
+    verified_on: "2026-08-27"
   gemini-2-5-flash:
     input_per_mtok: 0.30
     output_per_mtok: 2.50
@@ -199,6 +332,18 @@ models:
     source_url: https://ai.google.dev/gemini-api/docs/pricing
     verified_on: "2026-07-12"
   # Gemini 3.x generation (added 2026-07-12).
+  # Added 2026-08-09. Previously prefix-matched gemini-3-5-flash ($1.50/$9.00)
+  # and was priced 5x over on input, 3.6x over on output. Rates read from
+  # Google's pricing page, NOT inferred from the other -lite rows — those
+  # disagree with each other ($0.10/$0.40 for 2.5, $0.25/$1.50 for 3.1) and
+  # neither matches this model, so there was no sibling pattern to infer from.
+  gemini-3-5-flash-lite:
+    input_per_mtok: 0.30
+    output_per_mtok: 2.50
+    cache_discount: 0.90
+    tokenizer_inflation: 1.0
+    source_url: https://ai.google.dev/gemini-api/docs/pricing
+    verified_on: "2026-08-09"
   gemini-3-5-flash:
     input_per_mtok: 1.50
     output_per_mtok: 9.00
@@ -209,18 +354,25 @@ models:
   gemini-3-1-pro-preview:
     input_per_mtok: 2.00
     output_per_mtok: 12.00
+    # Cached input $0.20 -> $0.40 across the boundary, same 0.90 discount.
+    price_tiers:
+      - above_input_tokens: 200000
+        input_per_mtok: 4.00
+        output_per_mtok: 18.00
     cache_discount: 0.90
     tokenizer_inflation: 1.0
     source_url: https://ai.google.dev/gemini-api/docs/pricing
-    verified_on: "2026-07-12"
+    verified_on: "2026-08-27"
   gemini-3-1-flash-lite:
-    # Google lists no caching for this model → no cache discount.
+    # Correction 2026-08-09: Google DOES list context caching for this model —
+    # cache read $0.025/MTok against $0.25 input = 10%. The prior "no caching"
+    # note was wrong and billed every cached token at full input price.
     input_per_mtok: 0.25
     output_per_mtok: 1.50
-    cache_discount: 0.0
+    cache_discount: 0.90
     tokenizer_inflation: 1.0
     source_url: https://ai.google.dev/gemini-api/docs/pricing
-    verified_on: "2026-07-12"
+    verified_on: "2026-08-09"
   gemini-3-flash-preview:
     input_per_mtok: 0.50
     output_per_mtok: 3.00
@@ -230,14 +382,19 @@ models:
     verified_on: "2026-07-12"
   # RETIRED by Google 2026-06-01 — kept to price historical captured calls.
   gemini-2-0-flash:
+    status: retired
     input_per_mtok: 0.10
     output_per_mtok: 0.40
-    cache_discount: 0.90
+    # Cache read is $0.025/MTok against $0.10 input = 25%, not the 10% the
+    # prior 0.90 assumed. Matters because this row exists to price historical
+    # captured calls, and those calls were cached at the real rate.
+    cache_discount: 0.75
     tokenizer_inflation: 1.0
     source_url: https://ai.google.dev/gemini-api/docs/pricing
-    verified_on: "2026-07-12"
+    verified_on: "2026-08-09"
   # RETIRED — unlisted on Google's pricing page (2026-07-12); last-known rates kept for historical calls.
   gemini-1-5-pro:
+    status: retired
     input_per_mtok: 1.25
     output_per_mtok: 5.00
     cache_discount: 0.90
@@ -246,6 +403,7 @@ models:
     verified_on: "2026-07-12"
   # RETIRED — unlisted on Google's pricing page (2026-07-12); last-known rates kept for historical calls.
   gemini-1-5-flash:
+    status: retired
     input_per_mtok: 0.075
     output_per_mtok: 0.30
     cache_discount: 0.90
@@ -290,6 +448,7 @@ models:
     verified_on: "2026-07-12"
   # Deprecated by OpenAI (still served/priced) — plan removal.
   o1:
+    status: retired
     input_per_mtok: 15.00
     output_per_mtok: 60.00
     cache_discount: 0.50
@@ -302,6 +461,7 @@ models:
   # yields no discount, which is correct for these endpoints).
   # RETIRED from Together serverless (2026-07-12); last-known rate kept for historical calls.
   llama-3-1-405b:
+    status: retired
     input_per_mtok: 3.50
     output_per_mtok: 3.50
     cache_discount: 0.0
@@ -354,8 +514,20 @@ models:
     cache_discount: 0.98
     tokenizer_inflation: 1.0
     source_url: https://api-docs.deepseek.com/quick_start/pricing
-    verified_on: "2026-07-12"
+    verified_on: "2026-08-09"
+  # Added 2026-08-09. ⚠️ DeepSeek's pricing page states they "plan to raise the
+  # overall pricing for DeepSeek API services in the near future, with a
+  # significant increase expected" — re-verify this vendor before quoting it.
+  deepseek-v4-pro:
+    input_per_mtok: 0.435
+    output_per_mtok: 0.87
+    # Cache hit $0.003625 against $0.435 input = 0.83% of input.
+    cache_discount: 0.99
+    tokenizer_inflation: 1.0
+    source_url: https://api-docs.deepseek.com/quick_start/pricing
+    verified_on: "2026-08-09"
   deepseek-v3:                   # deepseek-chat
+    status: retired
     input_per_mtok: 0.14
     output_per_mtok: 0.28
     cache_discount: 0.98
@@ -363,6 +535,7 @@ models:
     source_url: https://api-docs.deepseek.com/quick_start/pricing
     verified_on: "2026-07-12"
   deepseek-r1:                   # deepseek-reasoner
+    status: retired
     input_per_mtok: 0.14
     output_per_mtok: 0.28
     cache_discount: 0.98
@@ -385,50 +558,95 @@ models:
     source_url: https://cohere.com/pricing
     verified_on: "2026-07-12"
   # xAI
-  # Current xAI models (added 2026-07-12). grok-4-20-0309 is a base row that
-  # prefix-matches its -reasoning / -non-reasoning / -multi-agent variants,
-  # which all share this price.
+  # Current xAI models (added 2026-07-12). grok-4-20-0309 is a synthetic base
+  # row — xAI publishes no bare `grok-4.20-0309`, only the variants below, and
+  # all of them do share this price (verified 2026-08-09).
+  #
+  # Correction 2026-08-09: only TWO of the three variants actually prefix-match.
+  # xAI's real ids are grok-4.20-0309-reasoning and -non-reasoning (suffix after
+  # the date → prefix match), but grok-4.20-MULTI-AGENT-0309 puts the suffix
+  # BEFORE the date, so it does not start with grok-4-20-0309 and resolves as a
+  # "family" match instead — capped at LOW confidence with the coverage banner.
+  # That is the safe outcome and needs no code change; the number is right and
+  # the confidence is honest. Do not "fix" it by adding a bare multi-agent row
+  # without re-checking xAI's id format first.
   grok-4-3:
     # Cached input $0.20/MTok vs $1.25 → 16% of input.
     input_per_mtok: 1.25
     output_per_mtok: 2.50
+    # xAI's extended tier starts AT 200k, not above it — hence 199999. Cached
+    # input $0.20 -> $0.40, so the 0.84 discount holds on both tiers.
+    price_tiers:
+      - above_input_tokens: 199999
+        input_per_mtok: 2.50
+        output_per_mtok: 5.00
     cache_discount: 0.84
     tokenizer_inflation: 1.0
     source_url: https://docs.x.ai/developers/models
-    verified_on: "2026-07-12"
+    verified_on: "2026-08-27"
   grok-4-5:
-    # Cached input $0.50/MTok vs $2.00 → 25% of input.
+    # Cached input is $0.30/MTok vs $2.00 → 15% of input (re-verified
+    # 2026-08-09; the prior comment's $0.50 / 25% was wrong).
+    # Both tiers now carried (2026-08-27): the range recorded here as
+    # "$2.00–$4.00 in, $6.00–$12.00 out" is the ≥200k step, sourced from xAI's
+    # own page. Cached input $0.30 -> $0.60, so 0.85 holds on both tiers.
     input_per_mtok: 2.00
     output_per_mtok: 6.00
-    cache_discount: 0.75
+    price_tiers:
+      - above_input_tokens: 199999
+        input_per_mtok: 4.00
+        output_per_mtok: 12.00
+    cache_discount: 0.85
     tokenizer_inflation: 1.0
     source_url: https://docs.x.ai/developers/models
-    verified_on: "2026-07-12"
+    verified_on: "2026-08-27"
   grok-4-20-0309:
     input_per_mtok: 1.25
     output_per_mtok: 2.50
+    # xAI lists the reasoning, non-reasoning and multi-agent 0309 variants at one
+    # identical schedule; this row prices all three.
+    price_tiers:
+      - above_input_tokens: 199999
+        input_per_mtok: 2.50
+        output_per_mtok: 5.00
     cache_discount: 0.84
     tokenizer_inflation: 1.0
     source_url: https://docs.x.ai/developers/models
-    verified_on: "2026-07-12"
+    verified_on: "2026-08-27"
   grok-build-0-1:
     # Cached input $0.20/MTok vs $1.00 → 20% of input.
     input_per_mtok: 1.00
     output_per_mtok: 2.00
+    # Cached input $0.20 -> $0.40 across the boundary, same 0.80 discount.
+    price_tiers:
+      - above_input_tokens: 199999
+        input_per_mtok: 2.00
+        output_per_mtok: 4.00
     cache_discount: 0.80
     tokenizer_inflation: 1.0
     source_url: https://docs.x.ai/developers/models
-    verified_on: "2026-07-12"
+    verified_on: "2026-08-27"
   # Slug retired by xAI 2026-05-15 and REDIRECTS to grok-4.3 — priced at the redirect target's live rate (was 3.00/15.00).
   grok-3:
+    status: retired
     input_per_mtok: 1.25
     output_per_mtok: 2.50
+    # Tiered because the REDIRECT TARGET is. A call sent to this slug was served
+    # and billed by grok-4.3, so a >=200k historical call was charged grok-4.3's
+    # extended rate; pricing it flat would understate money already spent.
+    # Inherited from that row rather than sourced — the retirement page below
+    # carries no prices, which is why verified_on stays at the older date.
+    price_tiers:
+      - above_input_tokens: 199999
+        input_per_mtok: 2.50
+        output_per_mtok: 5.00
     cache_discount: 0.84
     tokenizer_inflation: 1.0
     source_url: https://docs.x.ai/developers/migration/may-15-retirement
     verified_on: "2026-07-12"
   # RETIRED — unlisted on xAI's models page (2026-07-12); last-known rates kept for historical calls.
   grok-2:
+    status: retired
     input_per_mtok: 2.00
     output_per_mtok: 10.00
     cache_discount: 0.0
@@ -532,7 +750,10 @@ confidence_bands:
     # is the LIVE tier's job.
     low_multiplier: 0.70
     high_multiplier: 2.00
-  high:                             # live production traces ≥7 days
+  high:                             # live production traces: 50+ calls in a
+                                    # ROLLING 7-day window across 3+ distinct
+                                    # days. Not an elapsed-time requirement —
+                                    # see docs/pilot/CONFIDENCE_AND_LIMITS.md
     low_multiplier: 0.85
     high_multiplier: 1.15
 

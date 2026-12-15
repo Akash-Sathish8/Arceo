@@ -78,6 +78,7 @@ cd backend
 pip install -r requirements.txt
 echo "ANTHROPIC_API_KEY=sk-ant-..." > .env       # required for LLM classification + simulation
 echo "JWT_SECRET=$(openssl rand -hex 32)" >> .env # don't ship default secret
+export ARCEO_ENV=dev                              # REQUIRED locally — see below
 python3 -m uvicorn main:app --reload --port 8000
 
 # Frontend (port 5173)
@@ -91,7 +92,14 @@ npm install
 npm run dev
 ```
 
-Or the whole product as one container: `docker build -t arceo . && docker run -p 8000:8000 -v arceo-data:/data -e ANTHROPIC_API_KEY=... -e JWT_SECRET=... arceo` (backend serves the built SPA from `backend/static/`).
+⚠️ **`export ARCEO_ENV=dev` is not optional and `.env` is not auto-loaded.** Every boot guard —
+the default JWT secret, `DEMO_MODE`, encryption-at-rest, and (since Tier 2.1) the `DATABASE_URL`
+fallback to the docker-compose Postgres — refuses to run unless `ARCEO_ENV` names a dev environment
+(`dev` / `local` / `test` / `ci`). **Unset counts as production**, deliberately: forgetting it on a
+laptop costs a startup error with instructions, while the inverse default would cost the guard on a
+real deploy. Alternatively export `DATABASE_URL` yourself and skip the fallback entirely.
+
+Or the whole product as one container: `docker build -t arceo . && docker run -p 8000:8000 -e DATABASE_URL=postgresql://user:pass@host:5432/arceo -e ANTHROPIC_API_KEY=... -e JWT_SECRET=... arceo` (backend serves the built SPA from `backend/static/`). **`DATABASE_URL` is required** — without it the container refuses to boot, because `ARCEO_ENV` is deliberately unset in the image. See the Dockerfile header for the full runtime env.
 
 The website proxies API calls via `next.config.ts` rewrite: `/api/backend/*` → `${BACKEND_URL ?? "http://localhost:8000"}/api/*`. The frontend talks to the backend directly.
 
@@ -129,7 +137,8 @@ All endpoints under `/api/*` require a Bearer JWT in `Authorization` unless flag
 - `POST /api/authority/agents/import/openai` — Import from OpenAI function-calling format
 - `POST /api/authority/agents/connect/mcp` — Live MCP server connect, auto-pull tools
 - `POST /api/authority/agents/extract` — Haiku-powered code extraction from a single file
-- `POST /api/authority/agents/extract-github` — Whole-repo scan (walks public GitHub tree, ~5–8s per file)
+- `POST /api/authority/agents/extract-github` — Whole-repo scan (`backend/github_scan.py`: default-branch lookup, `/tree/<ref>/<dir>` links, 8 parallel fetches + 5 parallel Haiku extractions, ~10–50s per repo). `/extract-github/stream` is the same scan as NDJSON progress events (what the dashboard uses)
+- `GET|DELETE /api/integrations/github`, `POST /api/integrations/github/connect`, `GET /api/integrations/github/{start,callback,repos}` — "Connect with GitHub" (GitHub App, `backend/github_app.py`) for private-repo scans. Hidden until the `GITHUB_APP_*` env vars are set; setup in `docs/GITHUB_APP_SETUP.md`. The server `GITHUB_TOKEN` never reads a private repo
 
 ### Policies + enforcement
 - `GET /api/authority/agent/{id}/policies`
@@ -169,7 +178,8 @@ All endpoints under `/api/*` require a Bearer JWT in `Authorization` unless flag
 - `POST /api/replay` — Replay historical trace against current policies
 - `POST /api/traces/live` — Live trace ingestion
 - `GET /api/traces/live/{agent_id}`
-- `WS /ws/traces/{agent_id}` — Live trace WebSocket
+- `POST /api/ws-ticket` — Mint a single-use, ~30s ticket for the live-trace socket (body `{agent_id}`; normal Bearer auth)
+- `WS /ws/traces/{agent_id}?ticket=<ticket>` — Live trace WebSocket. **Auth is the ticket, not the JWT** — passing `?token=<JWT>` was MED-002 and no longer works
 
 ### Proxy (transparent enforcement)
 - `ANY /proxy/{service}/{path}` — Set `X-Agent-ID` header. Enforces policies then forwards. Supports stripe, zendesk, salesforce, sendgrid, github, slack, pagerduty, hubspot, gmail, calendly
@@ -252,7 +262,7 @@ Default org + `admin@actiongate.io` user seeded on first boot if tables empty (`
 - `enforcement.py` — Policy match + condition eval (`gt`/`gte`/`lt`/`lte`/`eq`/`neq`/`in`/`not_in`/`contains`/`requires_prior`) → BLOCK / REQUIRE_APPROVAL / ALLOW. Fires Slack webhook on block
 
 ### `analysis/`
-- `spend_forecast.py` — the 3-tier spend forecaster (LOW capability / MEDIUM sandbox ±28% / HIGH live ±15%). Live tier forecasts from ≥5 captured calls with a wide band (D27), HIGH at ≥50; calls/day uses a calendar-day basis — quiet days are priced in (decision 2026-07-07). Accuracy grades: `brain/Live/mvp-campaign/accuracy-tracker.md`
+- `spend_forecast.py` — the 3-tier spend forecaster (LOW capability ×0.50–×3.00 / MEDIUM sandbox ×0.70–×2.00 / HIGH live ×0.85–×1.15 ≈ ±15%). ⚠️ The bands are **asymmetric** — a symmetric ±28% MEDIUM held only 3 of 8 hand-checked truths and was retired 2026-07-03; do not restate them as ± figures except HIGH, which genuinely is ±15%. Live tier forecasts from ≥5 captured calls with a wide band (D27), HIGH at ≥50; calls/day uses a calendar-day basis — quiet days are priced in (decision 2026-07-07). Accuracy grades: `brain/Live/mvp-campaign/accuracy-tracker.md`
 - `cost_model.py` — Capabilities → $ exposure (per-tool breach scenarios)
 - `cost_defaults.yaml` — Configurable cost ranges
 - `prelaunch.py` — Pre-launch audit: boundary + regression + cost + replay → single prioritized fix list with `FixItem`s
@@ -330,23 +340,18 @@ Vite v8 + React 19 + TypeScript v6 + Tailwind v4 + React Query (configured but u
 
 Next.js 16 (Turbopack), React 19, TypeScript, Tailwind v4. Marketing site.
 
+Rebuilt 2026-11-12 (see `brain/Decisions/2026-11-12 Website remake (live).md`). shadcn (radix-nova, `components.json`) on the product's own tokens (zinc ink, #FAFAFA page, #2E2E2E primary, 6–8px radii, Inter). Light only, like the app.
+
 ### Routes (`app/`)
-- `page.tsx` — Landing: Navbar + Hero + ProblemStatement + HowItWorks + ProductVisual + FeatureRows + CTABanner + Footer
-- `book-demo/page.tsx` — Demo request form (mailto submit to `akakash.sathish@gmail.com`)
-- `layout.tsx` — Root layout, DM Sans, OG metadata
-- `globals.css` — Tailwind + `.fade-up`, `.btn-black`, `.btn-outline`, `.eyebrow`
-- `icon.svg` — Favicon
+- `page.tsx`: homepage = hero + `components/product/ProductWindow.tsx` (the app shell with Risk / Efficiency / Cost tabs, screens in `product/screens.tsx`) + a short close
+- `prompts/`, `p/[id]`, `c/[id]`: Arceo Prompts landing and public share pages (data via `lib/prompts.ts`)
+- `security/`, `book-demo/` (posts to `api/demo-request`)
+- `/pricing` was removed; `next.config.ts` redirects it to `/` (308)
 
-### Components (all in use)
-- `Navbar.tsx`, `Hero.tsx`, `ProblemStatement.tsx`, `HowItWorks.tsx`, `ProductVisual.tsx`, `FeatureRows.tsx`, `CTABanner.tsx`, `Footer.tsx`, `Logo.tsx`
-
-### `next.config.ts`
-- `turbopack.root = __dirname` — pinned to avoid workspace-root inference issues
-- Rewrites `/api/backend/*` → `${BACKEND_URL ?? "http://localhost:8000"}/api/*`
-
-### Critical behavior
-- `Hero.tsx` + `lib/useFadeIn.ts` have a `pageshow` listener that calls `window.location.reload()` on bfcache restore — fixes a Safari/Chrome bug where fade-in elements stuck at `opacity: 0` after browser back-navigation. **Do not undo this.**
-- Logo click force-reloads home. Internal links use Next.js `<Link>`. External (`Get Started` to the app) is plain `<a>`.
+### Rules
+- All demo figures live in `lib/demo.ts` (the window and the OG image read it); keep them internally consistent
+- No em dashes in user-facing copy, no scroll animations, no gradient/glass/pill styling; the 20 "AI tells" list is in the brain note above
+- `npm run lint` is broken (Next 16 removed `next lint`); `npm run build` type-checks
 
 ---
 
@@ -420,8 +425,8 @@ The three gaps formerly listed here (mocked unit-economics $, fixed sensitivity 
 - No coverage report. `test_hpe_features.py` and `test_new_features.py` are vaguely named.
 
 ### DevOps
-- **No hosted deployment exists** (see Deployment below). The root `Dockerfile` is real and pilot-ready (single container, customer-VPC friendly) but blocks horizontal scale — SQLite + one process.
-- No staging env.
+- **Hosted on Vercel since 2026-09** (see Deployment below). The root `Dockerfile` remains the customer-VPC/self-host path.
+- No staging env (Vercel preview deployments partially substitute — platform previews fail at import by design, env is Production-scoped).
 
 ### Branding / housekeeping
 - DB file still `actiongate.db`. Seed user still `admin@actiongate.io`. Don't rename casually.
@@ -439,7 +444,7 @@ The brain owns the canonical Now/Next/Later. This is a Claude-facing summary; if
 4. **Start 5 CIO discovery calls** using the working demo.
 
 ### Next (1–2 weeks)
-1. **Live trace ingestion** to unlock the high-confidence tier (`/api/agent/{id}/llm-call` → per-agent rolling averages → forecast tightens ±28% → ±15% after 7 days).
+1. **Live trace ingestion** to unlock the high-confidence tier (`/api/agent/{id}/llm-call` → per-agent rolling averages → forecast tightens from the MEDIUM band ×0.70–×2.00 to ×0.85–×1.15 once 50 captured calls land across 3+ distinct days in a rolling 7-day window — a **rate**, roughly 215 calls/month, not a waiting period; an agent below it never reaches HIGH (1.13, PR #217)).
 2. **Settings UI for per-org cost overrides** — let customers plug in their negotiated Anthropic rate via the dashboard, not by editing YAML on the server.
 3. **Convert the first design partner pilot** ($15K trial → annual contract).
 4. **Anomaly detection alerts** — "this agent's spend jumped 3× in 24 hours, here's what changed."
@@ -469,12 +474,22 @@ The brain owns the canonical Now/Next/Later. This is a Claude-facing summary; if
 
 ## Deployment
 
-**There is currently NO hosted instance of Arceo anywhere** — no Railway, no staging, nothing (verified 2026-07-07; earlier versions of this file described a Railway setup that never existed on current branches). The only running Arceo is the local dev/campaign server.
+**Hosted on Vercel as of 2026-09** (decision 2026-09-11: Vercel now, GCP later — see `docs/DEPLOYMENT_CONTRACT.md` §9 and `brain/Decisions/`). Two Vercel projects from this repo, **production branch `dev`**:
+
+- **Website** — Root Directory `website/`, Next.js auto-detected. Env: `NEXT_PUBLIC_SITE_URL`, `NEXT_PUBLIC_APP_URL`, `BACKEND_URL`, `ARCEO_CONTACT_EMAIL`, optional `ARCEO_DEMO_WEBHOOK`.
+- **Platform** — Root Directory = repo root; `vercel.json` defines **Vercel Services**: `frontend` (Vite SPA, service-scoped `/index.html` catch-all) + `backend` (FastAPI, `entrypoint: main:app`, Python on Fluid Compute). Top-level rewrites send `/api`, `/ws`, `/proxy`, `/mock` to the backend, everything else to the SPA — same origin, so `VITE_API_URL` stays unset.
+- **Data:** Neon Postgres (app runs as restricted `arceo_app` on the pooled URL; migrations run as owner on the unpooled URL — a deploy step, never on boot) + Upstash Redis (`REDIS_URL`, eviction OFF).
+- **Jobs:** `DISABLE_SNAPSHOT_SCHEDULER=true`; Vercel Crons hit the three `CRON_SECRET`-gated `/api/internal/cron/*` endpoints (503 when the secret is unset — the `python -m jobs.X` entrypoints remain canonical for GCP).
+- **The full env matrix, proxy-hops setting, and Vercel-specific hazards** (promote-on-build, rollback-across-migration) live in `docs/DEPLOYMENT_CONTRACT.md` §9. §1–§8 remain the canonical contract for the eventual GCP cutover and customer-VPC deploys.
+
+Self-host / customer-VPC path (unchanged):
 
 - **Container build:** root `Dockerfile` (PR #27, 2026-07-07) — multi-stage: node builds the SPA into `backend/static/` (main.py serves it, traversal-safe), `python:3.11-slim` runs uvicorn on :8000 as a non-root user. `.dockerignore` keeps `.env` and `*.db` out of the image.
 - **Run:** `docker run -p 8000:8000 -v arceo-data:/data -e ANTHROPIC_API_KEY=... -e JWT_SECRET=... arceo` — SQLite lives at `ARCEO_DB_PATH=/data/actiongate.db`; skip the volume and all data dies with the container. Suited to running in a customer's VPC (the pilot pitch).
 - **Healthcheck:** `GET /api/health`
-- **Env vars:** `ANTHROPIC_API_KEY` (required), `JWT_SECRET` (required for prod), `ARCEO_DB_PATH`, `GITHUB_TOKEN` (optional, raises GitHub scan limit from 60/hr to 5000/hr), `BACKEND_URL` (website), `DEMO_MODE` (demo instances must set it — see Demo login), `CORS_ORIGINS`
+- **Env vars:** `ANTHROPIC_API_KEY` (required), `JWT_SECRET` (required for prod), **`DATABASE_URL` (required on any real deploy — see `ARCEO_ENV`)**, `ARCEO_DB_PATH`, `GITHUB_TOKEN` (optional, raises GitHub scan limit from 60/hr to 5000/hr), `BACKEND_URL` (website), `DEMO_MODE` (demo instances must set it — see Demo login), `CORS_ORIGINS`
+- **`ARCEO_ENV`** — the single switch every boot guard reads (`dev`/`local`/`test`/`ci` = development; anything else, **including unset**, = production). It gates the default JWT secret, `DEMO_MODE`, encryption-at-rest and the `DATABASE_URL` fallback. **Never set it on a deploy.** Canonical definition: `backend/envcheck.py`.
+  ⚠️ Platform allowlists were removed in Tier 2.1 — the old `_PROD_MARKERS` check (`RAILWAY_ENVIRONMENT`/`FLY_APP_NAME`/`RENDER`/`PRODUCTION`) no-opped on **Google Cloud Run**, which sets `K_SERVICE`. Do not reintroduce one; add nothing to a platform list, gate on `ARCEO_ENV`.
 
 ---
 

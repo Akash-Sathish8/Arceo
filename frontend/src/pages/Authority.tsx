@@ -1,13 +1,15 @@
-import { useState, useEffect, useMemo, useRef } from 'react'
+import { useState, useEffect, useMemo, useRef, useCallback } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { AnimatePresence, motion } from 'framer-motion'
 import {
   Bot, Headphones, Terminal, BarChart2, Settings2,
   AlertTriangle, Plus, X, ChevronRight, Info, Search, Upload,
+  GalleryHorizontal, GalleryVertical, LayoutGrid,
 } from 'lucide-react'
 import { apiFetch, getUser } from '@/lib/api'
 import { scoreBand, riskLabelName } from '@/lib/utils'
 import { fetchBatchSpendForecasts } from '@/lib/spendApi'
+import { recordAgentView, getAgentViewTimes } from '@/lib/recentViews'
 import type { MockSpend } from '@/lib/mockSpend'
 import { toast } from '@/components/shared/Toast'
 import Tooltip from '@/components/shared/Tooltip'
@@ -59,10 +61,18 @@ interface AgentListItem {
   policies_by_effect?: { BLOCK?: number; REQUIRE_APPROVAL?: number; ALLOW?: number }
   pending_count: number
   last_execution_at: string | null
+  /** Declared at registration — kept beside the observed state, never used as it. */
+  environment?: string | null
+  live_calls_7d?: number
+  deployment_state?: 'deployed' | 'pre_deployment'
+  deployment_mismatch?: 'stalled' | 'ungoverned' | null
+  /** ISO timestamp — compares chronologically as a plain string. */
+  created_at: string
 }
 
 interface ChainItem {
   severity: 'critical' | 'high' | 'medium'
+  chain_id?: string
   chain_name: string
   agent_id: string
   agent_name: string
@@ -96,7 +106,9 @@ const SORT_OPTIONS = [
   { value: 'score-asc',    label: 'Lowest Risk' },
   { value: 'actions-desc', label: 'Most Actions' },
   { value: 'chains-desc',  label: 'Most Chains' },
-  { value: 'name-asc',     label: 'Name A–Z' },
+  { value: 'created-desc', label: 'Recently Added' },
+  { value: 'viewed-desc',  label: 'Recently Viewed' },
+  { value: 'name-asc',     label: 'Name A to Z' },
 ]
 
 const TEMPLATES = [
@@ -147,6 +159,8 @@ export default function Authority() {
   const [searchParams, setSearchParams] = useSearchParams()
   const navigate = useNavigate()
   const [drawerAgent, setDrawerAgent] = useState<AgentCardData | null>(null)
+  // Bumped on every agent view so the "Recently Viewed" sort re-reads localStorage.
+  const [viewBump, setViewBump] = useState(0)
   const [agents, setAgents] = useState<AgentListItem[]>([])
   const [spendForecasts, setSpendForecasts] = useState<Record<string, MockSpend | null>>({})
   const [chains, setChains] = useState<ChainItem[]>([])
@@ -159,8 +173,31 @@ export default function Authority() {
   const [sortBy, setSortBy] = useState('score-desc')
   const [chainSeverityFilter, setChainSeverityFilter] = useState('all')
 
+  // Agent catalog layout: horizontal rail / vertical scroll-in-box / open grid.
+  // Persisted so the choice survives reloads. Defaults to the vertical stack:
+  // the Stitch canvas lists agents as full-width rows, and the row form only
+  // reads correctly at full width — a sideways rail crops the services line.
+  const [agentView, setAgentView] = useState<'rail' | 'vscroll' | 'grid'>(() => {
+    const saved = localStorage.getItem('agentCatalogView')
+    return saved === 'rail' || saved === 'grid' ? saved : 'vscroll'
+  })
+  const changeAgentView = (v: 'rail' | 'vscroll' | 'grid') => {
+    setAgentView(v)
+    localStorage.setItem('agentCatalogView', v)
+  }
+
   // Create agent form
   const [showCreate, setShowCreate] = useState(false)
+  // One close path for the Connect dialog: the X, the footer button, the scrim
+  // and Esc. Declared with the other hooks — this component returns early for
+  // its loading and error states, so a hook below those runs conditionally.
+  const closeConnect = useCallback(() => setShowCreate(false), [])
+  useEffect(() => {
+    if (!showCreate) return
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') closeConnect() }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [showCreate, closeConnect])
   // Default to 'agents' — Overview is the empty-state landing only.
   // On first load completion, this gets switched to 'overview' if there
   // are no agents connected (see initialTabRef effect below).
@@ -168,6 +205,30 @@ export default function Authority() {
   const initialTabRef = useRef(false)
   const [connectTab, setConnectTab] = useState<'upload' | 'github' | 'gha' | 'proxy' | 'mcp'>('upload')
   const [connectMenuOpen, setConnectMenuOpen] = useState<'github' | 'post' | null>(null)
+  // The GitHub / Post-deployment menus are click-to-open and stay open until
+  // the user picks an item, clicks anywhere outside the tab bar, or hits Esc.
+  // (They used to open and close on hover, which made the 4px gap between the
+  // tab and its menu close the menu before you could reach it.)
+  const connectTabsRef = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (!connectMenuOpen) return
+    const onMouseDown = (e: MouseEvent) => {
+      if (!connectTabsRef.current?.contains(e.target as Node)) setConnectMenuOpen(null)
+    }
+    // Capture phase so this runs before the Connect dialog's own Esc handler
+    // and can stop it: Esc with a menu open closes just the menu.
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return
+      e.stopPropagation()
+      setConnectMenuOpen(null)
+    }
+    document.addEventListener('mousedown', onMouseDown)
+    window.addEventListener('keydown', onKey, true)
+    return () => {
+      document.removeEventListener('mousedown', onMouseDown)
+      window.removeEventListener('keydown', onKey, true)
+    }
+  }, [connectMenuOpen])
   const [showConnectTabs, setShowConnectTabs] = useState(false)
   const [uploadFileContent, setUploadFileContent] = useState('')
   const [uploadFilename, setUploadFilename] = useState('')
@@ -181,8 +242,13 @@ export default function Authority() {
     owner: string; repo: string; branch: string;
     files_scanned: number; agents_detected: number; agents_registered: number;
     results: { path: string; status: string; agent_id?: string; tools_count?: number; model?: string; error?: string }[]
+    // Coverage disclosure the backend already sends (candidate cap, max_files
+    // stop, rate-limited fetches, size skips) — apiFetch is a bare res.json(),
+    // so these are in the response at runtime; the type just didn't admit it.
+    truncated?: boolean; scan_notes?: string[]; fetch_errors?: number;
+    candidates_total?: number; candidates_scanned?: number;
   } | null>(null)
-  const [bundledFiles, setBundledFiles] = useState<{ path: string; chars: number }[]>([])
+  const [bundledFiles, setBundledFiles] = useState<{ path: string; chars: number; truncated?: boolean }[]>([])
   const [bundling, setBundling] = useState(false)
   const [proxyName, setProxyName] = useState('')
   const connectFormRef = useRef<HTMLDivElement>(null)
@@ -268,12 +334,18 @@ export default function Authority() {
   const BUNDLE_CODE_EXT = /\.(py|ts|tsx|js|jsx|mjs|cjs|json|ya?ml|toml|txt|md)$/i
   const BUNDLE_SKIP_DIR = /(^|\/)(node_modules|\.git|__pycache__|dist|build|\.next|\.venv|venv|\.turbo|coverage|\.mypy_cache|\.pytest_cache)(\/|$)/
   const BUNDLE_SKIP_FILE = /(package-lock\.json|yarn\.lock|pnpm-lock\.yaml|poetry\.lock|Cargo\.lock|\.min\.js)$/i
-  const BUNDLE_MAX_CHARS = 150_000 // backend extractor only reads the first 150KB
+  const BUNDLE_MAX_CHARS = 200_000 // mirrors backend Field(max_length=200_000) (main.py extract endpoints)
 
   const handleFileUpload = async (file: File) => {
     setBundledFiles([])
     setUploadFilename(file.name)
     const text = await file.text()
+    // The backend rejects >200K bodies outright (422); send what fits and say so.
+    if (text.length > BUNDLE_MAX_CHARS) {
+      setUploadFileContent(text.slice(0, BUNDLE_MAX_CHARS))
+      toast(`${file.name} is over the 200KB limit, so we'll only read the first 200KB`, 'error')
+      return
+    }
     setUploadFileContent(text)
   }
 
@@ -315,14 +387,18 @@ export default function Authority() {
   // code/text file under a `# FILE:` header so the extractor sees the complete
   // agent in a single pass, instead of registering one agent per file.
   const bundlePickedFiles = async (picked: PickedFile[]) => {
-    const usable = picked.filter(({ file, path }) =>
+    // No zip support exists (deliberately — it needs a binary endpoint plus a
+    // dependency we pin out). The fix is the message, not the feature.
+    const hasArchive = picked.some(({ path }) => /\.(zip|tar|tar\.gz|tgz|rar|7z)$/i.test(path))
+    const usable = picked.filter(({ path }) =>
       BUNDLE_CODE_EXT.test(path) &&
       !BUNDLE_SKIP_DIR.test(path) &&
-      !BUNDLE_SKIP_FILE.test(path) &&
-      file.size < 100_000,
+      !BUNDLE_SKIP_FILE.test(path),
     )
     if (usable.length === 0) {
-      toast('No code files found to bundle', 'error')
+      toast(hasArchive
+        ? "We can't read zip archives yet. Unzip it and drag the folder in instead."
+        : 'No code files found to bundle', 'error')
       return
     }
     if (usable.length === 1) {
@@ -333,24 +409,35 @@ export default function Authority() {
     try {
       usable.sort((a, b) => a.path.localeCompare(b.path))
       const parts: string[] = []
-      const meta: { path: string; chars: number }[] = []
+      const meta: { path: string; chars: number; truncated?: boolean }[] = []
       let total = 0
       let skipped = 0
       for (const { file, path } of usable) {
-        if (total >= BUNDLE_MAX_CHARS) { skipped++; continue }
-        const text = await file.text()
         const header = `# ===================================================================\n# FILE: ${path}\n# ===================================================================\n\n`
-        parts.push(header + text)
-        meta.push({ path, chars: text.length })
-        total += header.length + text.length + 2
+        // Check the budget BEFORE reading: the old loop tested after, so it
+        // always overshot and then hard-sliced the last file mid-body while
+        // recording its full length — a green "included" dot over truncated
+        // source.
+        const remaining = BUNDLE_MAX_CHARS - total - header.length - 2
+        if (remaining <= 0) { skipped++; continue }
+        const text = await file.text()
+        const body = text.length > remaining ? text.slice(0, remaining) : text
+        parts.push(header + body)
+        meta.push({ path, chars: body.length, truncated: body.length < text.length })
+        total += header.length + body.length + 2
       }
-      let content = parts.join('\n\n')
-      if (content.length > BUNDLE_MAX_CHARS) content = content.slice(0, BUNDLE_MAX_CHARS)
+      const content = parts.join('\n\n')
       const top = usable[0].path.includes('/') ? usable[0].path.split('/')[0] : ''
       setUploadFilename(top ? `${top} (${meta.length} files bundled)` : `bundle (${meta.length} files)`)
       setUploadFileContent(content)
       setBundledFiles(meta)
-      if (skipped > 0) toast(`Bundled ${meta.length} files — ${skipped} skipped (150KB extractor limit)`, 'error')
+      const truncatedCount = meta.filter((m) => m.truncated).length
+      if (skipped > 0 || truncatedCount > 0) {
+        const bits: string[] = []
+        if (skipped > 0) bits.push(`${skipped} didn't fit`)
+        if (truncatedCount > 0) bits.push(`${truncatedCount} truncated`)
+        toast(`Bundled ${meta.length} files: ${bits.join(', ')}. The extractor reads up to 200KB.`, 'error')
+      }
     } finally {
       setBundling(false)
     }
@@ -370,10 +457,14 @@ export default function Authority() {
         body: JSON.stringify({ url: githubUrl }),
       })
       setGithubResult(data)
+      // Branch on what was DETECTED, not what registered: 25 detected /
+      // 25 failed used to read "no agent files detected" and blame the repo.
       if (data && data.agents_registered > 0) {
         toast(`Registered ${data.agents_registered} agent${data.agents_registered !== 1 ? 's' : ''} from ${data.owner}/${data.repo}`)
+      } else if (data && data.agents_detected > 0) {
+        toast(`Detected ${data.agents_detected} agent file${data.agents_detected !== 1 ? 's' : ''} but we couldn't register them. Check the per-file results below.`, 'error')
       } else {
-        toast('Scan complete — no agent files detected', 'error')
+        toast("Scan finished, but we didn't find any agent files", 'error')
       }
       loadData()
     } catch (err) {
@@ -385,7 +476,7 @@ export default function Authority() {
   const handleUploadSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
     if (!uploadFileContent.trim()) {
-      toast('Paste or upload some agent code first', 'error')
+      toast('Upload a file or drop a folder first', 'error')
       return
     }
     setUploadSubmitting(true)
@@ -417,7 +508,7 @@ export default function Authority() {
       setMcpUrl('')
       setMcpAgentName('')
       setShowMcpConnect(false)
-      toast(`Connected — ${data.tools_imported} tool${data.tools_imported !== 1 ? 's' : ''} imported`)
+      toast(`Connected. We imported ${data.tools_imported} tool${data.tools_imported !== 1 ? 's' : ''}.`)
       loadData()
     } catch (err) {
       setMcpResult({ error: (err as Error).message })
@@ -458,6 +549,7 @@ export default function Authority() {
       )
     }
 
+    const viewTimes = getAgentViewTimes()
     const [field, dir] = sortBy.split('-')
     result.sort((a, b) => {
       let va: string | number
@@ -465,20 +557,30 @@ export default function Authority() {
       if (field === 'score')          { va = a.blast_radius.score;        vb = b.blast_radius.score }
       else if (field === 'actions')   { va = a.blast_radius.total_actions; vb = b.blast_radius.total_actions }
       else if (field === 'chains')    { va = a.chain_count;               vb = b.chain_count }
+      else if (field === 'created')   { va = a.created_at ?? '';          vb = b.created_at ?? '' }
+      else if (field === 'viewed')    { va = viewTimes[a.id] ?? '';       vb = viewTimes[b.id] ?? '' }
       else                            { va = a.name;                       vb = b.name }
       if (typeof va === 'string') return dir === 'asc' ? va.localeCompare(vb as string) : (vb as string).localeCompare(va)
       return dir === 'asc' ? (va as number) - (vb as number) : (vb as number) - (va as number)
     })
     return result
-  }, [agents, search, sortBy])
+  }, [agents, search, sortBy, viewBump])
 
   // ─── Loading / error ────────────────────────────────────────────────────────
 
   if (loading) {
     return (
-      <div className="flex flex-col items-center justify-center h-64 gap-3 text-gray-500">
-        <div className="w-6 h-6 border-2 border-gray-200 border-t-gray-700 rounded-full animate-spin" />
-        <span className="text-sm">Loading agents…</span>
+      <div style={{ padding: '34px 40px 64px' }} aria-busy="true" aria-label="Loading agents">
+        {/* Mirrors the real page: header row → spend trend card → tabs → catalog grid */}
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+          <div className="skeleton" style={{ height: 30, width: 220 }} />
+          <div className="skeleton" style={{ height: 40, width: 150 }} />
+        </div>
+        <div className="skeleton" style={{ height: 208, marginTop: 24 }} />
+        <div className="skeleton" style={{ height: 40, width: 320, marginTop: 24 }} />
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(340px, 1fr))', gap: 16, marginTop: 26 }}>
+          {[0, 1, 2].map((i) => <div key={i} className="skeleton" style={{ height: 180 }} />)}
+        </div>
       </div>
     )
   }
@@ -506,28 +608,22 @@ export default function Authority() {
   // The form is only *visible* on the Agents tab — the CTA label must track
   // that, not the raw showCreate flag (which can be true on Overview).
   const formVisible = showCreate && agentTab === 'agents'
+
   return (
     <div style={{ padding: '34px 40px 64px', fontFamily: 'var(--font-sans)' }}>
       <PageHeader
-        title="Agents"
-        description="Every action your AI agents can take — scored, chained, and governed before production."
+        title="Your AI tools"
+        description="Every AI tool your team uses, what it is allowed to do, and which actions need a person to say yes first."
         actions={
           <button
             type="button"
             onClick={() => {
-              const next = !formVisible
-              setShowCreate(next); setShowMcpConnect(false); setAgentTab('agents')
+              setShowCreate(true); setShowMcpConnect(false); setAgentTab('agents')
             }}
-            className="ag-btn"
-            style={{
-              display: 'inline-flex', alignItems: 'center', gap: 8, whiteSpace: 'nowrap',
-              background: 'var(--accent)', color: '#fff', border: 'none', borderRadius: 'var(--radius-md)',
-              padding: '10px 16px', fontSize: 'var(--fs-body)', fontWeight: 600, fontFamily: 'var(--font-sans)',
-              cursor: 'pointer', boxShadow: 'var(--shadow-card-new)',
-            }}
+            className="btn btn--primary ag-btn"
           >
-            {formVisible ? <X size={16} strokeWidth={2} /> : <Plus size={16} strokeWidth={2} />}
-            {formVisible ? 'Cancel' : 'Connect agent'}
+            <Plus size={16} strokeWidth={1.8} />
+            Connect agent
           </button>
         }
       />
@@ -572,17 +668,58 @@ export default function Authority() {
         })}
       </div>
 
-      {/* Create agent panel */}
-      <AnimatePresence mode="wait" initial={false}>
+      {/* Connect agent — the same centred-dialog shell as Configure Simulation,
+          so every "start something new" flow in the product opens the same way.
+          Every tab and form below is unchanged; only the container moved. */}
+      {/* No enter animation, matching Configure Simulation exactly — the
+          framer-motion fade stalled mid-transition here and left the dialog
+          translucent over the page. */}
       {showCreate && agentTab === 'agents' && (
-        <motion.div
-          ref={connectFormRef}
-          className="bg-white border border-gray-200 rounded-xl shadow-sm p-6"
-          initial={{ opacity: 0, y: 6 }}
-          animate={{ opacity: 1, y: 0 }}
-          exit={{ opacity: 0, y: -4 }}
-          transition={{ duration: 0.15, ease: 'easeOut' }}
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 overflow-y-auto"
+          style={{ background: 'rgba(30, 40, 54, 0.5)', backdropFilter: 'blur(2px)' }}
+          onClick={closeConnect}
         >
+        <div
+          ref={connectFormRef}
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="connect-agent-title"
+          onClick={(e) => e.stopPropagation()}
+          className="w-full max-w-4xl bg-surface-container-lowest border border-neutral-border rounded-lg flex flex-col my-auto outline-none"
+          style={{
+            maxHeight: 'calc(100vh - 2rem)',
+            boxShadow: '0 4px 24px rgba(30, 40, 54, 0.08), 0 1px 2px rgba(15,15,15,0.03)',
+          }}
+        >
+          {/* Header band */}
+          <div className="px-8 pt-8 pb-6 border-b border-neutral-border shrink-0 flex items-start gap-4">
+            <div className="min-w-0 flex-1">
+              <h2
+                id="connect-agent-title"
+                className="text-page-title font-page-title text-on-surface mb-2 tracking-tight m-0"
+              >
+                Connect an agent
+              </h2>
+              <p className="text-body font-body text-neutral-secondary leading-relaxed m-0">
+                Point Arceo at an agent&rsquo;s tools, from a code file, a repo, a live MCP
+                server, or by routing its calls through the proxy. Every route ends the same way: a
+                scored map of every action it can take.
+              </p>
+            </div>
+            <button
+              type="button"
+              aria-label="Close"
+              onClick={closeConnect}
+              className="shrink-0 text-neutral-secondary hover:text-on-surface transition-colors"
+              style={{ background: 'none', border: 'none', cursor: 'pointer', padding: 4, lineHeight: 0 }}
+            >
+              <X size={20} strokeWidth={1.8} />
+            </button>
+          </div>
+
+          {/* Body */}
+          <div className="px-8 py-6 overflow-y-auto">
 
           {/* ── Empty-state template picker ── */}
           {agents.length === 0 && !showConnectTabs && (
@@ -606,7 +743,7 @@ export default function Authority() {
                 </div>
                 <div style={{ flex: 1, minWidth: 0 }}>
                   <div style={{ fontSize: 15, fontWeight: 700, color: 'var(--text-primary)', marginBottom: 3 }}>Create your agent</div>
-                  <div style={{ fontSize: 13, color: 'var(--text-secondary)', lineHeight: 1.5 }}>Name it, describe what it does, and list its tools — Arceo scores the risk in seconds.</div>
+                  <div style={{ fontSize: 13, color: 'var(--text-secondary)', lineHeight: 1.5 }}>Name it, describe what it does, and list its tools. Arceo scores the risk in seconds.</div>
                 </div>
                 <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--text-primary)', flexShrink: 0 }}>Get started</div>
               </button>
@@ -641,7 +778,7 @@ export default function Authority() {
                     onMouseEnter={e => { (e.currentTarget as HTMLButtonElement).style.borderColor = 'var(--text-secondary)'; (e.currentTarget as HTMLButtonElement).style.boxShadow = '0 1px 6px rgba(0,0,0,0.06)' }}
                     onMouseLeave={e => { (e.currentTarget as HTMLButtonElement).style.borderColor = 'var(--border)'; (e.currentTarget as HTMLButtonElement).style.boxShadow = 'none' }}
                   >
-                    <div style={{ width: 28, height: 28, borderRadius: 6, background: 'var(--bg)', border: '1px solid var(--border)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                    <div style={{ width: 28, height: 28, borderRadius: 6, background: 'var(--bg)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
                       <Icon size={14} style={{ color: 'var(--text-muted)' }} />
                     </div>
                     <div>
@@ -659,7 +796,7 @@ export default function Authority() {
 
           {/* ── Manual setup tabs ── */}
           {(agents.length > 0 || showConnectTabs) && (<>
-          <div style={{ display: 'flex', gap: 2, background: 'var(--bg-sunken)', borderRadius: 10, padding: 4, flexWrap: 'wrap', marginBottom: 20 }}>
+          <div ref={connectTabsRef} style={{ display: 'flex', gap: 2, background: 'var(--bg-sunken)', borderRadius: 10, padding: 4, flexWrap: 'wrap', marginBottom: 20 }}>
             {(() => {
               type ConnectTabId = 'upload' | 'github' | 'gha' | 'proxy' | 'mcp'
               const tabStyle = (active: boolean): React.CSSProperties => ({
@@ -685,16 +822,16 @@ export default function Authority() {
                 { id: 'gha',    label: 'GitHub Action', sub: 'Re-scan on every PR' },
               ]
               const postChildren: { id: ConnectTabId; label: string; sub: string }[] = [
-                { id: 'proxy', label: 'Route through Arceo', sub: 'Zero code change — set one env var' },
+                { id: 'proxy', label: 'Route through Arceo', sub: 'No code changes, just one env var' },
                 { id: 'mcp',   label: 'Connect via MCP',     sub: 'Auto-discover an MCP server' },
               ]
               const dropdownMenu = (
                 items: { id: ConnectTabId; label: string; sub: string }[],
                 onPick: (id: ConnectTabId) => void,
               ) => (
-                <div style={{
+                <div role="menu" style={{
                   position: 'absolute', top: 'calc(100% + 4px)', left: 0,
-                  background: '#fff', border: '1px solid var(--border)',
+                  background: '#fff',
                   borderRadius: 'var(--radius-lg)',
                   boxShadow: 'var(--shadow-md)',
                   minWidth: 240, zIndex: 50, padding: 4,
@@ -703,6 +840,7 @@ export default function Authority() {
                     <button
                       key={item.id}
                       type="button"
+                      role="menuitem"
                       onClick={() => onPick(item.id)}
                       style={{
                         display: 'flex', flexDirection: 'column', alignItems: 'flex-start',
@@ -733,18 +871,16 @@ export default function Authority() {
 
               return (
                 <>
-                  <button type="button" onClick={() => setConnectTab('upload')} style={tabStyle(connectTab === 'upload')}>
+                  <button type="button" onClick={() => { setConnectTab('upload'); setConnectMenuOpen(null) }} style={tabStyle(connectTab === 'upload')}>
                     Upload file
                     {recommendedChip}
                   </button>
 
-                  <div
-                    style={{ position: 'relative' }}
-                    onMouseEnter={() => setConnectMenuOpen('github')}
-                    onMouseLeave={() => setConnectMenuOpen(null)}
-                  >
+                  <div style={{ position: 'relative' }}>
                     <button
                       type="button"
+                      aria-haspopup="menu"
+                      aria-expanded={connectMenuOpen === 'github'}
                       onClick={() => setConnectMenuOpen(connectMenuOpen === 'github' ? null : 'github')}
                       style={tabStyle(isGithubActive)}
                     >
@@ -754,13 +890,11 @@ export default function Authority() {
                     {connectMenuOpen === 'github' && dropdownMenu(githubChildren, (id) => { setConnectTab(id); setConnectMenuOpen(null) })}
                   </div>
 
-                  <div
-                    style={{ position: 'relative' }}
-                    onMouseEnter={() => setConnectMenuOpen('post')}
-                    onMouseLeave={() => setConnectMenuOpen(null)}
-                  >
+                  <div style={{ position: 'relative' }}>
                     <button
                       type="button"
+                      aria-haspopup="menu"
+                      aria-expanded={connectMenuOpen === 'post'}
                       onClick={() => setConnectMenuOpen(connectMenuOpen === 'post' ? null : 'post')}
                       style={tabStyle(isPostActive)}
                     >
@@ -777,8 +911,7 @@ export default function Authority() {
           {connectTab === 'upload' && (
             <div className="space-y-4">
               <p style={{ fontSize: 13, color: 'var(--text-secondary)', background: 'var(--bg-sunken)', borderRadius: 8, padding: '10px 14px', margin: 0 }}>
-                Arceo reads your agent code — a single file, several files, or a whole folder (bundled into one agent) — and extracts every action it can take.{' '}
-                You'll get: <span style={{ color: 'var(--text-primary)', fontWeight: 500 }}>risk score · worst-case scenarios · recommended approval policy</span> — in ~30 seconds.
+                Drop in a file or folder of agent code. Arceo pulls out every action and scores the risk in about 30 seconds.
               </p>
               <form onSubmit={handleUploadSubmit} className="space-y-3">
                 <input
@@ -850,13 +983,13 @@ export default function Authority() {
                 {bundledFiles.length > 0 && (
                   <div className="bg-white border border-gray-200 rounded-lg p-3 space-y-1.5 max-h-60 overflow-auto">
                     <div className="text-[11px] font-semibold text-gray-700 mb-1.5">
-                      Bundled into one agent — {bundledFiles.length} files
+                      Bundled into one agent, {bundledFiles.length} files
                     </div>
                     {bundledFiles.map((b, i) => (
                       <div key={i} className="flex items-center gap-2 text-[11px]">
-                        <span style={{ width: 8, height: 8, borderRadius: 4, flexShrink: 0, background: '#16a34a' }} />
+                        <span style={{ width: 8, height: 8, borderRadius: 4, flexShrink: 0, background: b.truncated ? '#d97706' : 'var(--safe)' }} />
                         <code className="font-mono text-gray-700 truncate flex-1">{b.path}</code>
-                        <span className="text-gray-500">{b.chars.toLocaleString()} chars</span>
+                        <span className="text-gray-500">{b.chars.toLocaleString()} chars{b.truncated ? ' (truncated to fit)' : ''}</span>
                       </div>
                     ))}
                   </div>
@@ -894,7 +1027,7 @@ export default function Authority() {
               <ol className="space-y-4 text-xs text-gray-700" style={{ marginTop: 16 }}>
                 <li className="flex gap-3">
                   <span className="flex-shrink-0 w-5 h-5 rounded-full bg-gray-900 text-white text-[11px] font-semibold flex items-center justify-center">1</span>
-                  <div><strong className="text-gray-900">Generate an API key.</strong>{' '}<a href="/settings" className="underline text-gray-900 hover:text-indigo-600">Settings → API Keys → New Key</a>. Copy it once — you won't see it again.</div>
+                  <div><strong className="text-gray-900">Generate an API key.</strong>{' '}<a href="/settings" className="underline text-gray-900 hover:text-indigo-600">Settings → API &amp; Integration → API Keys</a>. Copy it once, because you won't see it again.</div>
                 </li>
                 <li className="flex gap-3">
                   <span className="flex-shrink-0 w-5 h-5 rounded-full bg-gray-900 text-white text-[11px] font-semibold flex items-center justify-center">2</span>
@@ -934,7 +1067,7 @@ export default function Authority() {
           {connectTab === 'github' && (
             <div className="space-y-4">
               <p style={{ fontSize: 13, color: 'var(--text-secondary)', background: 'var(--bg-sunken)', borderRadius: 8, padding: '10px 14px', margin: 0 }}>
-                Arceo walks your repo, picks every file with LLM SDK usage, and registers each agent automatically. You'll get a full fleet overview in one scan.
+                Arceo scans the repo and registers every agent it finds. One scan covers your whole fleet.
               </p>
               <form onSubmit={handleGithubScan} className="space-y-3">
                 <div>
@@ -953,36 +1086,65 @@ export default function Authority() {
                 <Button type="submit" loading={githubScanning} disabled={githubScanning || !githubUrl.trim()} style={{ width: '100%', marginTop: 16 }}>
                   {githubScanning ? 'Scanning repo…' : 'Scan and register all agents'}
                 </Button>
-                {githubResult && (
-                  <div className="mt-2 bg-green-50 border border-green-200 rounded-lg p-4 space-y-2 text-xs">
-                    <div className="font-semibold text-green-900">✓ {githubResult.owner}/{githubResult.repo} <span className="font-normal text-green-700">({githubResult.branch})</span></div>
-                    <div className="text-green-800">
+                {githubResult && (() => {
+                  // Tone follows the outcome. This panel used to be green with
+                  // a hardcoded ✓ even when every detected file failed.
+                  const failedCount = githubResult.results.filter((r) => r.status !== 'registered' && r.status !== 'skipped').length
+                  const allFailed = githubResult.agents_detected > 0 && githubResult.agents_registered === 0
+                  const tone = allFailed ? 'red' : failedCount > 0 ? 'amber' : 'green'
+                  const paneClass = tone === 'red'
+                    ? 'mt-2 bg-red-50 border border-red-200 rounded-lg p-4 space-y-2 text-xs'
+                    : tone === 'amber'
+                    ? 'mt-2 bg-amber-50 border border-amber-200 rounded-lg p-4 space-y-2 text-xs'
+                    : 'mt-2 bg-green-50 border border-green-200 rounded-lg p-4 space-y-2 text-xs'
+                  const headClass = tone === 'red' ? 'font-semibold text-red-900' : tone === 'amber' ? 'font-semibold text-amber-900' : 'font-semibold text-green-900'
+                  const bodyClass = tone === 'red' ? 'text-red-800' : tone === 'amber' ? 'text-amber-800' : 'text-green-800'
+                  const scannedShort = (githubResult.candidates_scanned ?? 0) < (githubResult.candidates_total ?? 0)
+                  const showCoverage = Boolean(githubResult.truncated || scannedShort || (githubResult.fetch_errors ?? 0) > 0)
+                  return (
+                  <div className={paneClass}>
+                    <div className={headClass}>{allFailed ? '✗' : '✓'} {githubResult.owner}/{githubResult.repo} <span className="font-normal opacity-75">({githubResult.branch})</span></div>
+                    <div className={bodyClass}>
                       Scanned <strong>{githubResult.files_scanned}</strong> files → detected <strong>{githubResult.agents_detected}</strong> with LLM SDK usage → registered <strong>{githubResult.agents_registered}</strong> agents.
                     </div>
+                    {showCoverage && (
+                      <div className="bg-amber-50 border border-amber-200 rounded p-2 text-amber-900">
+                        Scanned {githubResult.candidates_scanned ?? githubResult.files_scanned} of {githubResult.candidates_total ?? githubResult.files_scanned} candidate files{(githubResult.fetch_errors ?? 0) > 0 ? `, ${githubResult.fetch_errors} fetches failed` : ''}. Results cover only what was scanned.
+                        {(githubResult.scan_notes ?? []).map((n, i) => (
+                          <div key={i} className="mt-1 text-[11px]">{n}</div>
+                        ))}
+                      </div>
+                    )}
                     {githubResult.results.length > 0 && (
-                      <details className="text-green-800">
+                      <details className={bodyClass}>
                         <summary className="cursor-pointer">Per-file results</summary>
                         <div className="mt-2 bg-white rounded p-2 max-h-60 overflow-auto space-y-1">
                           {githubResult.results.map((r, i) => (
                             <div key={i} className="flex items-center gap-2 text-[11px]">
-                              <span style={{ width: 8, height: 8, borderRadius: 4, flexShrink: 0, background: r.status === 'registered' ? '#16a34a' : '#dc2626' }} />
+                              <span style={{ width: 8, height: 8, borderRadius: 4, flexShrink: 0, background: r.status === 'registered' ? 'var(--safe)' : r.status === 'skipped' ? '#9ca3af' : 'var(--critical)' }} />
                               <code className="font-mono text-gray-700 truncate flex-1">{r.path}</code>
-                              <span className="text-gray-500">{r.status === 'registered' ? `→ ${r.agent_id} (${r.tools_count} tools${r.model ? `, ${r.model}` : ''})` : `failed: ${r.error}`}</span>
+                              <span className="text-gray-500">{r.status === 'registered' ? `→ ${r.agent_id} (${r.tools_count} tools${r.model ? `, ${r.model}` : ''})` : r.status === 'skipped' ? 'skipped' : `failed: ${r.error}`}</span>
                             </div>
                           ))}
                         </div>
                       </details>
                     )}
                   </div>
-                )}
+                  )
+                })()}
               </form>
             </div>
           )}
 
           {connectTab === 'proxy' && (
             <div className="space-y-4">
+              {/* Was "Point one environment variable at Arceo — no code changes,
+                  no SDK install." Two env vars and a header, and the header is
+                  not optional: _proxy_requires_key() defaults to ON outside dev
+                  (main.py:523-532), so the old instructions produced a 401 on
+                  every call in exactly the environment that matters. */}
               <p style={{ fontSize: 13, color: 'var(--text-secondary)', background: 'var(--bg-sunken)', borderRadius: 8, padding: '10px 14px', margin: 0 }}>
-                Point one environment variable at Arceo — no code changes, no SDK install. Every LLM call flows through us and appears in the dashboard. <span style={{ color: 'var(--text-primary)', fontWeight: 500 }}>~2 minutes to set up.</span>
+                Point your SDK's base URL at Arceo and add two headers. There are no code changes beyond your client config, and nothing to install. Every LLM call flows through us and appears in the dashboard. <span style={{ color: 'var(--text-primary)', fontWeight: 500 }}>~2 minutes to set up.</span>
               </p>
 
               <div>
@@ -992,7 +1154,11 @@ export default function Authority() {
                   placeholder="e.g. production-support-agent"
                   style={{ height: 40 }}
                 />
-                <p className="text-[11px] text-gray-500 mt-1">No registration needed — Arceo auto-creates the agent on the first call.</p>
+                {/* Was "No registration needed — Arceo auto-creates the agent on
+                    the first call." True only WITH a key: the auto-create branch
+                    is gated on key_info and 404s without it (main.py:812-816),
+                    in dev too. The key is the registration. */}
+                <p className="text-[11px] text-gray-500 mt-1">No need to create the agent first. Your API key registers it automatically on its first call.</p>
               </div>
 
               <div className="bg-gray-900 text-gray-100 rounded-lg p-4 font-mono text-[12px] leading-relaxed overflow-x-auto">
@@ -1000,9 +1166,13 @@ export default function Authority() {
                 <div>export ANTHROPIC_BASE_URL=<span className="text-amber-300">"https://api.arceo.io/proxy/llm/anthropic"</span></div>
                 <div className="mt-3 text-gray-500"># OpenAI SDK</div>
                 <div>export OPENAI_BASE_URL=<span className="text-amber-300">"https://api.arceo.io/proxy/llm/openai"</span></div>
-                <div className="mt-3 text-gray-500"># Default header (set in your shared client config)</div>
+                <div className="mt-3 text-gray-500"># Default headers (set in your shared client config)</div>
                 <div>X-Agent-ID: <span className="text-amber-300">"{proxyName || '<your-agent-name>'}"</span></div>
-                <div className="mt-3 text-gray-500"># That's it. No SDK install, no code change. Restart your service —</div>
+                {/* Not optional. _proxy_requires_key() is ON by default outside
+                    dev (main.py:523-532), and the auto-create branch needs it
+                    too (:812-816) — without this header the whole flow 401s. */}
+                <div>X-API-Key: <span className="text-amber-300">"{'<your-arceo-api-key>'}"</span> <span className="text-gray-500">{'# Settings → API & Integration'}</span></div>
+                <div className="mt-3 text-gray-500"># That's it. Nothing to install. Restart your service and</div>
                 <div className="text-gray-500"># every messages.create() and chat.completions.create() now flows</div>
                 <div className="text-gray-500"># through Arceo and appears in the dashboard.</div>
               </div>
@@ -1013,7 +1183,10 @@ export default function Authority() {
                   variant="secondary"
                   onClick={() => {
                     const name = proxyName.trim() || '<your-agent-name>'
-                    const snippet = `export ANTHROPIC_BASE_URL="https://api.arceo.io/proxy/llm/anthropic"\nexport OPENAI_BASE_URL="https://api.arceo.io/proxy/llm/openai"\n# Set on every outbound request from your agent:\n#   X-Agent-ID: ${name}\n`
+                    // The clipboard string is what actually gets pasted into a
+                    // customer's config, so it has to carry the key too — it
+                    // silently omitted X-API-Key while the proxy required it.
+                    const snippet = `export ANTHROPIC_BASE_URL="https://api.arceo.io/proxy/llm/anthropic"\nexport OPENAI_BASE_URL="https://api.arceo.io/proxy/llm/openai"\n# Set on every outbound request from your agent:\n#   X-Agent-ID: ${name}\n#   X-API-Key:  <your-arceo-api-key>   # Settings -> API & Integration -> API Keys\n`
                     navigator.clipboard.writeText(snippet)
                     toast('Proxy config copied')
                   }}
@@ -1031,7 +1204,7 @@ export default function Authority() {
           {connectTab === 'mcp' && (
             <form onSubmit={handleMcpConnect} className="space-y-4">
               <p style={{ fontSize: 13, color: 'var(--text-secondary)', background: 'var(--bg-sunken)', borderRadius: 8, padding: '10px 14px', margin: 0 }}>
-                Point Arceo at your <Tooltip content={MCP_GLOSSARY}><span className="cursor-help underline decoration-dotted underline-offset-2">MCP</span></Tooltip> server — we call <code style={{ fontSize: 11, background: 'rgba(0,0,0,0.06)', padding: '1px 4px', borderRadius: 3 }}>tools/list</code> and import every tool your agent exposes automatically. <span style={{ color: 'var(--text-primary)', fontWeight: 500 }}>~1 minute to set up.</span>
+                Point Arceo at your <Tooltip content={MCP_GLOSSARY}><span className="cursor-help underline decoration-dotted underline-offset-2">MCP</span></Tooltip> server and we call <code style={{ fontSize: 11, background: 'rgba(0,0,0,0.06)', padding: '1px 4px', borderRadius: 3 }}>tools/list</code> and import every tool your agent exposes automatically. <span style={{ color: 'var(--text-primary)', fontWeight: 500 }}>~1 minute to set up.</span>
               </p>
               <div className="grid grid-cols-2 gap-3">
                 <div>
@@ -1070,9 +1243,21 @@ export default function Authority() {
             </form>
           )}
           </>)}
-        </motion.div>
+          </div>
+
+          {/* Footer band */}
+          <div className="px-8 py-5 border-t border-neutral-border bg-neutral-sunken flex items-center justify-end gap-3 rounded-b-lg shrink-0">
+            <button
+              type="button"
+              onClick={closeConnect}
+              className="btn btn--secondary"
+            >
+              Close
+            </button>
+          </div>
+        </div>
+        </div>
       )}
-      </AnimatePresence>
 
       {agentTab === 'overview' && (() => {
         const sumSpend = Object.values(spendForecasts).reduce<number | null>((acc, f) => {
@@ -1124,6 +1309,7 @@ export default function Authority() {
             description: a.description,
             tools: a.tools,
             score: br.score,
+            residual: br.residual_score,
             band: br.band,
             unclassified: br.coverage?.unclassifiedActions,
             caps: {
@@ -1154,7 +1340,6 @@ export default function Authority() {
             style={{
               textAlign: 'left', width: '100%', font: 'inherit',
               background: 'var(--card)',
-              border: '1px solid var(--line)',
               borderRadius: 'var(--radius-lg)',
               padding: '18px 20px',
               boxShadow: 'var(--shadow-card-new)',
@@ -1184,7 +1369,7 @@ export default function Authority() {
                 note: `${pluralize(totalAgents, 'agent')} governed`,
                 onClick: () => setAgentTab('agents'),
               })}
-              {tile('Forecast spend / mo', sumSpend !== null ? formatMoney(sumSpend) : '—', {
+              {tile('Forecast spend / mo', sumSpend !== null ? formatMoney(sumSpend) : 'No data', {
                 valueColor: 'var(--accent)',
                 note: sumSpend === null ? 'Awaiting forecasts' : `Across ${pluralize(forecastRows.length, 'agent')}`,
                 onClick: () => navigate('/spend'),
@@ -1207,7 +1392,6 @@ export default function Authority() {
               <div
                 style={{
                   background: 'var(--card)',
-                  border: '1px solid var(--line)',
                   borderRadius: 12,
                   padding: '18px 20px',
                   boxShadow: 'var(--shadow-card-new)',
@@ -1264,7 +1448,6 @@ export default function Authority() {
               <div
                 style={{
                   background: 'var(--card)',
-                  border: '1px solid var(--line)',
                   borderRadius: 12,
                   padding: '18px 20px',
                   boxShadow: 'var(--shadow-card-new)',
@@ -1332,7 +1515,6 @@ export default function Authority() {
               <div
                 style={{
                   background: 'var(--card)',
-                  border: '1px solid var(--line)',
                   borderRadius: 12,
                   padding: '4px 20px',
                   boxShadow: 'var(--shadow-card-new)',
@@ -1403,17 +1585,38 @@ export default function Authority() {
 
       {agentTab === 'agents' && (
       <section>
-        {agents.length > 0 && (
-          <FleetStrip
-            total={agents.length}
-            spend={Object.values(spendForecasts).reduce<number | null>((acc, f) => {
-              if (f === null) return acc
-              return (acc ?? 0) + f.point
-            }, null)}
-            criticalChains={chains.filter((c) => c.severity === 'critical').length}
-            unguarded={agents.filter((a) => a.policy_count === 0).length}
-          />
-        )}
+        {agents.length > 0 && (() => {
+          // Sum the forecast twice more, split on observed deployment state, so
+          // the tile can separate spend the CFO is already paying from spend
+          // that only lands once these agents ship. Deployment state comes from
+          // the server; when it is absent the split is dropped, not guessed.
+          const sumFor = (pred: (a: AgentListItem) => boolean) =>
+            agents.reduce<number | null>((acc, a) => {
+              if (!pred(a)) return acc
+              const f = spendForecasts[a.id]
+              return f == null ? acc : (acc ?? 0) + f.point
+            }, null)
+          const isDeployed = (a: AgentListItem) => a.deployment_state === 'deployed'
+          const graded = agents.some((a) => a.deployment_state)
+          const deployed = graded ? sumFor(isDeployed) ?? 0 : null
+          const pending = graded ? sumFor((a) => !isDeployed(a)) ?? 0 : null
+
+          return (
+            <FleetStrip
+              total={agents.length}
+              spend={Object.values(spendForecasts).reduce<number | null>((acc, f) => {
+                if (f === null) return acc
+                return (acc ?? 0) + f.point
+              }, null)}
+              criticalChains={chains.filter((c) => c.severity === 'critical').length}
+              unguarded={agents.filter((a) => a.policy_count === 0).length}
+              spendDeployed={deployed}
+              spendPreDeployment={pending}
+              deployedCount={graded ? agents.filter(isDeployed).length : undefined}
+              preDeploymentCount={graded ? agents.filter((a) => !isDeployed(a)).length : undefined}
+            />
+          )
+        })()}
         <div className="flex items-center justify-between mb-5">
           <h2 style={{ fontSize: 16, fontWeight: 600, color: 'var(--ink-900)', letterSpacing: -0.2, margin: 0, display: 'inline-flex', alignItems: 'center', gap: 6 }}>
             Agent risk scores
@@ -1442,6 +1645,25 @@ export default function Authority() {
                 {SORT_OPTIONS.map((s) => <option key={s.value} value={s.value}>{s.label}</option>)}
               </select>
             </div>
+            <div className="view-toggle" role="group" aria-label="Agent catalog layout">
+              {([
+                { v: 'rail' as const, icon: GalleryHorizontal, label: 'Rail, scroll sideways' },
+                { v: 'vscroll' as const, icon: GalleryVertical, label: 'Stack, scroll up and down inside the box' },
+                { v: 'grid' as const, icon: LayoutGrid, label: 'Grid, show everything' },
+              ]).map(({ v, icon: Icon, label }) => (
+                <button
+                  key={v}
+                  type="button"
+                  title={label}
+                  aria-label={label}
+                  aria-pressed={agentView === v}
+                  className={`view-toggle-btn${agentView === v ? ' is-active' : ''}`}
+                  onClick={() => changeAgentView(v)}
+                >
+                  <Icon size={15} strokeWidth={1.8} />
+                </button>
+              ))}
+            </div>
           </div>
         </div>
 
@@ -1464,9 +1686,10 @@ export default function Authority() {
             <span className="text-xs">Try a different name or tool</span>
           </div>
           )
-        ) : (
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: 20 }}>
-            {filteredAgents.map((a) => {
+        ) : (() => {
+          const railClass = `agent-rail${agentView === 'vscroll' ? ' agent-rail--v' : agentView === 'grid' ? ' agent-rail--grid' : ''}`
+
+          const renderCard = (a: AgentListItem) => {
               const br = a.blast_radius
               const data: AgentCardData = {
                 id: a.id,
@@ -1474,6 +1697,7 @@ export default function Authority() {
                 description: a.description,
                 tools: a.tools,
                 score: br.score,
+                residual: br.residual_score,
                 band: br.band,
                 unclassified: br.coverage?.unclassifiedActions,
                 caps: {
@@ -1490,17 +1714,83 @@ export default function Authority() {
                 critical: a.critical_chains,
                 policies: a.policy_count,
                 policiesByEffect: a.policies_by_effect,
+                lastActive: a.last_execution_at ?? undefined,
+                deploymentState: a.deployment_state,
+                deploymentMismatch: a.deployment_mismatch ?? null,
+                liveCalls7d: a.live_calls_7d,
               }
               return (
-                <NewAgentCard
-                  key={a.id}
-                  agent={data}
-                  onOpen={(agent) => setDrawerAgent(agent)}
-                />
+                <div key={a.id} className="agent-rail-item">
+                  <NewAgentCard
+                    agent={data}
+                    onOpen={(agent) => {
+                      recordAgentView(agent.id)
+                      setViewBump((n) => n + 1)
+                      setDrawerAgent(agent)
+                    }}
+                  />
+                </div>
               )
-            })}
-          </div>
-        )}
+          }
+
+          // Older backends don't send deployment_state; render one flat list
+          // rather than inventing a section every agent falls into.
+          const graded = filteredAgents.some((a) => a.deployment_state)
+          if (!graded) {
+            return <div className={railClass}>{filteredAgents.map(renderCard)}</div>
+          }
+
+          const sections = [
+            {
+              key: 'deployed',
+              title: 'In production',
+              note: 'Ran, or captured traffic in the last 7 days',
+              items: filteredAgents.filter((a) => a.deployment_state === 'deployed'),
+            },
+            {
+              key: 'pre_deployment',
+              title: 'Pre-deployment',
+              note: 'Nothing has run and no calls captured, so this is forecast only',
+              items: filteredAgents.filter((a) => a.deployment_state !== 'deployed'),
+            },
+          ].filter((sec) => sec.items.length > 0)
+
+          return (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 28 }}>
+              {sections.map((sec) => (
+                <div key={sec.key}>
+                  {/* The section header carries the state, so the card's own
+                      slot carries the evidence for it rather than repeating
+                      the word. */}
+                  <div
+                    style={{
+                      display: 'flex', alignItems: 'baseline', gap: 10,
+                      paddingBottom: 8, marginBottom: 14,
+                      borderBottom: '1px solid var(--line)',
+                    }}
+                  >
+                    <span style={{
+                      fontSize: 'var(--fs-micro)', fontWeight: 700, letterSpacing: 0.6,
+                      textTransform: 'uppercase', color: 'var(--ink-600)',
+                    }}>
+                      {sec.title}
+                    </span>
+                    <span className="mono" style={{ fontSize: 'var(--fs-micro)', color: 'var(--ink-400)' }}>
+                      {sec.items.length}
+                    </span>
+                    <span style={{
+                      fontSize: 'var(--fs-small)', color: 'var(--ink-400)',
+                      marginLeft: 'auto', textAlign: 'right',
+                    }}>
+                      {sec.note}
+                    </span>
+                  </div>
+                  <div className={railClass}>{sec.items.map(renderCard)}</div>
+                </div>
+              ))}
+            </div>
+          )
+        })()}
       </section>
 
       )}
@@ -1532,6 +1822,7 @@ export default function Authority() {
             description: target.description,
             tools: target.tools,
             score: br.score,
+            residual: br.residual_score,
             band: br.band,
             unclassified: br.coverage?.unclassifiedActions,
             caps: {
@@ -1583,17 +1874,17 @@ export default function Authority() {
           </div>
 
           {visible.length === 0 ? (
-            <div style={{ background: 'var(--card)', border: '1px solid var(--line)', borderRadius: 14, padding: '40px 24px', textAlign: 'center', boxShadow: 'var(--shadow-card-new)' }}>
+            <div style={{ background: 'var(--card)', borderRadius: 14, padding: '40px 24px', textAlign: 'center', boxShadow: 'var(--shadow-card-new)' }}>
               <div style={{ fontSize: 15, fontWeight: 500, color: 'var(--ink-600)' }}>No risk chains match this filter.</div>
               <div style={{ fontSize: 13.5, color: 'var(--ink-400)', marginTop: 6 }}>
                 {allChains.length === 0 ? 'Run a simulation to surface dangerous capability sequences.' : 'Switch to All to see every chain across the fleet.'}
               </div>
             </div>
           ) : (
-            <div style={{ background: 'var(--card)', border: '1px solid var(--line)', borderRadius: 14, boxShadow: 'var(--shadow-card-new)', overflow: 'hidden' }}>
+            <div style={{ background: 'var(--card)', borderRadius: 14, boxShadow: 'var(--shadow-card-new)', overflow: 'hidden' }}>
               {visible.map((c, i) => {
                 const sev = sevKey(c.severity)
-                const sevColor = sev === 'critical' ? 'var(--critical)' : 'var(--caution)'
+                const sevColor = sev === 'critical' ? 'var(--critical)' : 'var(--on-caution)'
                 const sevBg    = sev === 'critical' ? 'var(--critical-bg)' : 'var(--caution-bg)'
                 return (
                   <div
@@ -1617,7 +1908,7 @@ export default function Authority() {
                     <div style={{ flex: 1, minWidth: 0 }}>
                       <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                         <span style={{ fontSize: 13.5, fontWeight: 600, color: 'var(--ink-800)' }}>
-                          {chainShortLabel(c.chain_name)}
+                          {chainShortLabel(c.chain_id ?? c.chain_name)}
                         </span>
                         <span style={{ fontSize: 12, color: 'var(--ink-400)' }}>· {c.agent_name}</span>
                       </div>

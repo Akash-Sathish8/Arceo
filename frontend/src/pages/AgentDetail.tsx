@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef } from 'react'
 import { useParams, Link, useNavigate, useSearchParams } from 'react-router-dom'
+import { recordAgentView } from '@/lib/recentViews'
 import {
   AlertTriangle,
   ArrowLeft,
@@ -12,10 +13,12 @@ import {
   Copy,
   Plus,
   MoreHorizontal,
+  FlaskConical,
 } from 'lucide-react'
 import { apiFetch, getToken } from '@/lib/api'
 import { toast } from '@/components/shared/Toast'
-import { bandDescription, scoreBand, scoreToColor } from '@/lib/utils'
+import { bandDescription, scoreBand, scoreToColor, riskLabelBg, riskLabelColor, riskLabelName } from '@/lib/utils'
+import type { RiskLabel } from '@/lib/types'
 import Tooltip from '@/components/shared/Tooltip'
 import ErrorState from '@/components/shared/ErrorState'
 import { RISK_SCORE_METHODOLOGY } from '@/lib/methodology'
@@ -42,6 +45,14 @@ interface AgentDetailAgent {
   description: string
   agent_type: string
   default_effect?: 'ALLOW' | 'DENY'
+  /** Declared at registration. Kept beside the observed state below, never used as it. */
+  environment?: string | null
+  live_calls_7d?: number
+  deployment_state?: 'deployed' | 'pre_deployment'
+  /** `stalled` = declared prod but never ran; `ungoverned` = declared dev/staging
+   *  but carrying live traffic. Either way the declaration and the traffic
+   *  disagree, and that disagreement is the finding. */
+  deployment_mismatch?: 'stalled' | 'ungoverned' | null
   tools: AgentTool[]
 }
 
@@ -86,6 +97,7 @@ interface BlastRadius {
   /** Backend-authoritative band: low | medium | high | critical. */
   band?: string
   // ── two-number danger model ──
+  inherent_score?: number       // tools only — the starting point `score` adjusts from
   residual_score?: number       // exposed now, after the agent's policies
   contextual_score?: number     // inherent × deployment-context multiplier
   magnitude_usd?: number        // worst-case per-incident $ across actions
@@ -170,9 +182,9 @@ interface PolicyConflict {
 // ── Constants ─────────────────────────────────────────────────────────────────
 
 const RISK_COLORS: Record<string, string> = {
-  moves_money: '#dc2626',
+  moves_money: 'var(--critical)',
   touches_pii: '#7c3aed',
-  deletes_data: '#ea580c',
+  deletes_data: 'var(--high)',
   sends_external: '#2563eb',
   changes_production: '#0d9488',
   changes_access: '#b91c1c',
@@ -196,21 +208,21 @@ const RISK_LABELS: Record<string, string> = {
 }
 
 const SEV_STYLE: Record<string, { bg: string; color: string }> = {
-  critical: { bg: '#fef2f2', color: '#dc2626' },
-  high: { bg: '#fff7ed', color: '#ea580c' },
-  medium: { bg: '#fefce8', color: '#ca8a04' },
+  critical: { bg: 'var(--critical-bg)', color: 'var(--critical)' },
+  high: { bg: 'var(--high-bg)', color: 'var(--high)' },
+  medium: { bg: 'var(--caution-bg)', color: 'var(--on-caution)' },
 }
 
 const EFFECT_STYLE: Record<string, { bg: string; color: string }> = {
-  BLOCK: { bg: '#fef2f2', color: '#dc2626' },
-  REQUIRE_APPROVAL: { bg: '#fff7ed', color: '#ea580c' },
-  ALLOW: { bg: '#f0fdf4', color: '#16a34a' },
+  BLOCK: { bg: 'var(--critical-bg)', color: 'var(--critical)' },
+  REQUIRE_APPROVAL: { bg: 'var(--high-bg)', color: 'var(--high)' },
+  ALLOW: { bg: 'var(--safe-bg)', color: 'var(--safe)' },
 }
 
 const EXEC_STATUS_STYLE: Record<string, { bg: string; color: string }> = {
   EXECUTED:         { bg: 'var(--status-executed-bg)', color: 'var(--status-executed)' },
   BLOCKED:          { bg: 'var(--status-blocked-bg)',  color: 'var(--status-blocked)' },
-  PENDING_APPROVAL: { bg: 'var(--status-pending-bg)',  color: 'var(--status-pending)' },
+  PENDING_APPROVAL: { bg: 'var(--status-pending-bg)',  color: 'var(--on-caution)' },
 }
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
@@ -237,7 +249,7 @@ const formatDescription = (text: string) =>
 
 const actionRiskDot = (tool: string, action: string): string => {
   const s = `${tool}.${action}`.toLowerCase()
-  if (/delete|terminate|drop|destroy|remove|cancel/.test(s)) return '#dc2626'
+  if (/delete|terminate|drop|destroy|remove|cancel/.test(s)) return 'var(--critical)'
   if (/charge|transfer|pay|refund|create_charge/.test(s)) return '#2563eb'
   if (/send|email|message|notify/.test(s)) return '#7c3aed'
   return '#9ca3af'
@@ -245,10 +257,120 @@ const actionRiskDot = (tool: string, action: string): string => {
 
 const blastLabel = (score: number): string => bandDescription(scoreBand(score).key)
 
+// Logos copied from the marketing site (website/public/brand/integrations);
+// salesforce.svg has its wordmark knocked out so it survives as a mask.
+const TOOL_LOGOS = new Set([
+  'aws', 'calendly', 'github', 'gmail', 'hubspot', 'pagerduty',
+  'salesforce', 'sendgrid', 'slack', 'stripe', 'zendesk',
+])
+const toolLogoUrl = (name: string): string | null => {
+  const key = name.toLowerCase().replace(/[^a-z0-9]/g, '')
+  return TOOL_LOGOS.has(key) ? `/brand/integrations/${key}.svg` : null
+}
+
+/** Grey logo for a tool, or a letter tile when we have no mark for it.
+ *  Grey on purpose: colour on this page means a risk label, so a brand
+ *  colour (Stripe purple, SendGrid blue) would read as one. The logo is a
+ *  mask over a flat grey, so multi-colour marks come out one even tone. */
+function ToolLogo({ tool }: { tool: AgentTool }) {
+  const url = toolLogoUrl(tool.name) ?? toolLogoUrl(tool.service || '')
+  const color = 'var(--ink-500)'
+  if (url) {
+    const mask = `url(${url}) center / contain no-repeat`
+    return (
+      <span
+        aria-hidden="true"
+        style={{ width: 14, height: 14, flexShrink: 0, background: color, WebkitMask: mask, mask }}
+      />
+    )
+  }
+  return (
+    <span
+      aria-hidden="true"
+      style={{
+        width: 14, height: 14, borderRadius: 3, flexShrink: 0,
+        display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
+        background: color, color: 'var(--white, #fff)', fontSize: 9, fontWeight: 700, lineHeight: 1,
+      }}
+    >
+      {(tool.service || tool.name).charAt(0).toUpperCase()}
+    </span>
+  )
+}
+
+// One colour per risk label, shared by the header's legend
+// and the stat drill-down.
+const LABEL_COLOR: Record<string, string> = {
+  moves_money: 'var(--critical)',
+  touches_pii: '#7c3aed',
+  deletes_data: 'var(--high)',
+  sends_external: '#2563eb',
+  changes_production: '#0d9488',
+  changes_access: '#b91c1c',
+  reads_secrets: '#a21caf',
+  evades_detection: '#4338ca',
+  bulk_export: '#15803d',
+  executes_code: '#334155',
+}
+
+
+const LEGEND_TEXT: Record<string, [one: string, many: string]> = {
+  moves_money: ['moves money', 'move money'],
+  touches_pii: ['touches personal data', 'touch personal data'],
+  deletes_data: ['deletes data', 'delete data'],
+  sends_external: ['sends outside the company', 'send outside the company'],
+  changes_production: ['changes production', 'change production'],
+  changes_access: ['changes who has access', 'change who has access'],
+  reads_secrets: ['reads secrets', 'read secrets'],
+  evades_detection: ['can hide its tracks', 'can hide its tracks'],
+  bulk_export: ['exports data in bulk', 'export data in bulk'],
+  executes_code: ['runs code', 'run code'],
+  irreversible: ["can't be undone", "can't be undone"],
+}
+const legendText = (key: string, n: number) => {
+  const t = LEGEND_TEXT[key]
+  return t ? t[n === 1 ? 0 : 1] : key
+}
+
 const fmtUsd = (usd: number): string => {
   if (usd >= 1_000_000) return `$${(usd / 1_000_000).toFixed(1)}M`
   if (usd >= 1_000) return `$${Math.round(usd / 1_000)}k`
   return `$${Math.round(usd)}`
+}
+
+// Per-incident $ ceilings are one flat figure per risk category from
+// cost_defaults.yaml, not derived from the agent — hidden until they are,
+// for the same reason the CFO report retired them (lib/cfoReport.ts).
+const SHOW_INCIDENT_USD = false
+
+// Plain-language reasons behind the deployment-context score. Mirrors the
+// multiplier tables in backend/authority/graph.py (ENV_MULT / TRIGGER_MULT /
+// HITL_MULT) — keep the up/down directions in sync with them.
+// `short` is the clause used in the one-line summary; `text` is the full line.
+type ContextReason = { text: string; short?: string; effect: 'up' | 'down' | 'none' }
+function deploymentReasons(ctx: NonNullable<BlastRadius['exposure_context']>): ContextReason[] {
+  const out: ContextReason[] = []
+  const env = (ctx.environment ?? '').toLowerCase()
+  if (env === 'prod' || env === 'production')
+    out.push({ text: 'It runs in production, where mistakes reach real customers and data', short: 'it runs in production', effect: 'up' })
+  else if (env === 'dev' || env === 'development')
+    out.push({ text: 'It runs in a development environment, away from real customers and data', short: 'it runs in development', effect: 'down' })
+  else if (env === 'staging')
+    out.push({ text: 'It runs in staging', effect: 'none' })
+
+  const trig = (ctx.trigger_source ?? '').toLowerCase()
+  if (trig === 'untrusted' || trig === 'external')
+    out.push({ text: 'People outside your company can start it, so someone could try to trick it', short: 'outsiders can start it', effect: 'up' })
+  else if (trig === 'internal')
+    out.push({ text: 'Only people inside your company can start it', effect: 'none' })
+  else if (trig === 'scheduled')
+    out.push({ text: 'It runs on a schedule, not on request', effect: 'none' })
+
+  if (ctx.human_in_loop === true)
+    out.push({ text: 'A person approves its actions before they happen', short: 'a person approves its actions', effect: 'down' })
+  else if (ctx.human_in_loop === false)
+    out.push({ text: 'Nobody approves its actions before they happen', effect: 'none' })
+  return out
 }
 
 // Confidence is trust in the NUMBER, not risk level — so high = reassuring
@@ -325,9 +447,11 @@ function AuthorityMap({ graph, serviceFilter }: AuthorityMapProps) {
           {(['all', 'irreversible', 'risky', 'safe'] as const).map((f) => (
             <button
               key={f}
+              /* Graphite, not the accent: this selects a view, it doesn't
+                 make a claim — the deep blue stays reserved for actions. */
               style={riskFilter === f
-                ? { background: 'var(--color-cta)', color: 'var(--text-inverse)', borderRadius: 'var(--radius-full)', border: 'none', padding: '4px 12px', fontSize: 12, fontWeight: 600, fontFamily: 'inherit', cursor: 'pointer' }
-                : { background: 'transparent', border: '1px solid var(--border-strong)', color: 'var(--text-primary)', borderRadius: 'var(--radius-full)', padding: '4px 12px', fontSize: 12, fontFamily: 'inherit', cursor: 'pointer' }}
+                ? { background: 'var(--graphite)', color: '#ffffff', borderRadius: 'var(--radius-full)', border: 'none', padding: '5px 14px', fontSize: 12, fontWeight: 600, fontFamily: 'var(--font-num)', cursor: 'pointer' }
+                : { background: 'var(--card)', border: '1px solid var(--line)', color: 'var(--ink-700)', borderRadius: 'var(--radius-full)', padding: '5px 14px', fontSize: 12, fontFamily: 'var(--font-num)', cursor: 'pointer' }}
               className="hover:opacity-80 transition-opacity"
               onClick={() => setRiskFilter(f)}
             >
@@ -369,7 +493,7 @@ function AuthorityMap({ graph, serviceFilter }: AuthorityMapProps) {
           (a) => a.reversible !== false && !(a.risk_labels?.length ?? 0)
         ).length
         const isOpen = !collapsed[tool.id] || !!searchLower || riskFilter !== 'all'
-        const accentColor = nIrrev > 0 ? '#dc2626' : nRisky > 0 ? '#f59e0b' : '#d1d5db'
+        const accentColor = nIrrev > 0 ? 'var(--critical)' : nRisky > 0 ? '#f59e0b' : '#d1d5db'
 
         return (
           <div
@@ -423,7 +547,7 @@ function AuthorityMap({ graph, serviceFilter }: AuthorityMapProps) {
                       <span
                         className="w-2 h-2 rounded-full flex-shrink-0"
                         style={{
-                          background: isIrrev ? '#dc2626' : hasRisk ? '#f59e0b' : '#d1d5db',
+                          background: isIrrev ? 'var(--critical)' : hasRisk ? '#f59e0b' : '#d1d5db',
                         }}
                       />
                       <span className="text-sm text-gray-700 flex-1">
@@ -467,10 +591,12 @@ function DeploymentContextEditor({
   agentId,
   context,
   onSaved,
+  onCancel,
 }: {
   agentId: string
   context?: BlastRadius['exposure_context']
   onSaved: () => void
+  onCancel?: () => void
 }) {
   const [env, setEnv] = useState(context?.environment ?? '')
   const [trigger, setTrigger] = useState(context?.trigger_source ?? '')
@@ -498,26 +624,35 @@ function DeploymentContextEditor({
   }
 
   const sel = 'text-xs border border-gray-200 rounded px-2 py-1 bg-white'
+  const label = 'flex flex-col gap-1 text-xs'
   return (
-    <div className="flex items-center gap-2 flex-wrap mb-4 -mt-1">
-      <span className="text-xs font-semibold text-gray-500 uppercase tracking-wide">Deployment context</span>
-      <select className={sel} value={env} onChange={(e) => setEnv(e.target.value)} aria-label="environment">
-        <option value="">environment…</option>
-        <option value="prod">prod</option>
-        <option value="staging">staging</option>
-        <option value="dev">dev</option>
-      </select>
-      <select className={sel} value={trigger} onChange={(e) => setTrigger(e.target.value)} aria-label="trigger source">
-        <option value="">trigger…</option>
-        <option value="untrusted">untrusted input</option>
-        <option value="internal">internal</option>
-        <option value="scheduled">scheduled</option>
-      </select>
-      <select className={sel} value={hitl} onChange={(e) => setHitl(e.target.value)} aria-label="human in loop">
-        <option value="">human-in-loop…</option>
-        <option value="yes">yes</option>
-        <option value="no">no</option>
-      </select>
+    <div className="flex items-end gap-3 flex-wrap">
+      <label className={label} style={{ color: 'var(--ink-600)' }}>
+        Where does it run?
+        <select className={sel} value={env} onChange={(e) => setEnv(e.target.value)}>
+          <option value="">Not set</option>
+          <option value="prod">Production</option>
+          <option value="staging">Staging</option>
+          <option value="dev">Development</option>
+        </select>
+      </label>
+      <label className={label} style={{ color: 'var(--ink-600)' }}>
+        Who can start it?
+        <select className={sel} value={trigger} onChange={(e) => setTrigger(e.target.value)}>
+          <option value="">Not set</option>
+          <option value="untrusted">People outside the company</option>
+          <option value="internal">Only people inside the company</option>
+          <option value="scheduled">Runs on a schedule</option>
+        </select>
+      </label>
+      <label className={label} style={{ color: 'var(--ink-600)' }}>
+        Does a person approve its actions first?
+        <select className={sel} value={hitl} onChange={(e) => setHitl(e.target.value)}>
+          <option value="">Not set</option>
+          <option value="yes">Yes</option>
+          <option value="no">No</option>
+        </select>
+      </label>
       <button
         onClick={save}
         disabled={saving}
@@ -526,7 +661,16 @@ function DeploymentContextEditor({
       >
         {saving ? 'Saving…' : 'Save'}
       </button>
-      <span className="text-[11px] text-gray-400">scales the in-context score</span>
+      {onCancel && (
+        <button
+          type="button"
+          onClick={onCancel}
+          className="text-xs py-1"
+          style={{ color: 'var(--ink-500)', background: 'none', border: 'none', cursor: 'pointer' }}
+        >
+          Cancel
+        </button>
+      )}
     </div>
   )
 }
@@ -537,7 +681,13 @@ interface WorstCasePanelProps {
   policies: Policy[]
   onScrollToPolicies: () => void
   agentId: string
+  onContextSaved: () => void
 }
+
+// The panel only renders for agents worth a worst-case readout; the page
+// shows the deployment-settings editor on its own when it doesn't.
+const showsWorstCase = (br: BlastRadius | null | undefined, chains: Chain[]) =>
+  !!br && !(br.score < 30 && chains.length === 0)
 
 function WorstCasePanel({
   br,
@@ -545,182 +695,295 @@ function WorstCasePanel({
   policies,
   onScrollToPolicies,
   agentId,
+  onContextSaved,
 }: WorstCasePanelProps) {
-  if (!br || (br.score < 30 && chains.length === 0)) return null
+  const [editingContext, setEditingContext] = useState(false)
+  if (!showsWorstCase(br, chains)) return null
 
   const topChain =
     chains.find((c) => c.severity === 'critical') ||
     chains.find((c) => c.severity === 'high') ||
     chains[0]
-  const irreversibleCount = br.irreversible_actions || 0
   const hasCoveringPolicy = (policies || []).some(
     (p) => p.effect === 'BLOCK' || p.effect === 'REQUIRE_APPROVAL'
   )
-  // Backend agent-detail chains carry `description` (a plain-English sentence)
-  // and `name` (a short title) — not the legacy `chain_name`/`from_label`.
-  const chainText = topChain ? (topChain.description || topChain.name) : null
+  const chainText = topChain ? topChain.description || topChain.name : null
 
-  const scoreColor = scoreToColor(br.score)
-  const criticalUnreviewed = chains.some((c) => c.severity === 'critical') && !hasCoveringPolicy
-  const dynamicScoreLabel = criticalUnreviewed
-    ? 'Critical chain detected — no policy set'
-    : irreversibleCount > 0
-    ? `${irreversibleCount} irreversible action${irreversibleCount !== 1 ? 's' : ''} — cannot be undone once triggered`
-    : blastLabel(br.score)
+  // Per-action worst-case dollars, keyed the same way the chain's
+  // matching_actions are (`tool.action`), so the two join.
+  const priced = new Map(
+    (br.top_contributors ?? []).filter((c) => c.usd > 0).map((c) => [c.action, c])
+  )
+
+  // The chain as its own steps: each risk label paired with the actions that
+  // satisfy it. `steps` is [from_label, to_label] and `matching_actions` is the
+  // matching action list per step, so they index together.
+  // One action can carry both of a chain's labels (terminate_instance is both
+  // changes_production and deletes_data), so the naive "worst action per step"
+  // names the same action twice and the chain stops looking like a sequence.
+  // Prefer a distinct action for the later step whenever the agent has one.
+  const usedActions = new Set<string>()
+  const steps = (topChain?.steps ?? []).map((label, i) => {
+    const actions = topChain?.matching_actions?.[i] ?? []
+    const hits = (actions.map((a) => priced.get(a)).filter(Boolean) as NonNullable<
+      BlastRadius['top_contributors']
+    >).sort((a, b) => b.usd - a.usd)
+    const worst = hits.find((h) => !usedActions.has(h.action)) ?? hits[0]
+    const fallback = actions.find((a) => !usedActions.has(a)) ?? actions[0]
+    const action = worst?.action ?? fallback
+    if (action) usedActions.add(action)
+    return {
+      label,
+      action,
+      usd: worst?.usd ?? null,
+      irreversible: worst ? worst.why.includes('irreversible') : false,
+      alternatives: Math.max(0, actions.length - 1),
+    }
+  })
+
+  // The engine's own worst case is the largest SINGLE per-incident ceiling
+  // (graph.py: `magnitude_usd = max(...)`). It never totals a chain, so this
+  // panel must not either.
+  //
+  // Prefer the peak across the chain's own steps: `magnitude_usd` is the max
+  // over EVERY action the agent has, so under a heading about this chain it
+  // could quote a figure from an action the chain never touches.
+  const stepUsds = steps.map((st) => st.usd).filter((u): u is number => u != null)
+  const chainPeak = stepUsds.length > 0 ? Math.max(...stepUsds) : null
+  const peakUsd =
+    chainPeak ??
+    br.magnitude_usd ??
+    Math.max(0, ...(br.top_contributors ?? []).map((c) => c.usd || 0))
+
+  const scoreBandLabel = scoreBand(br.score).label
+  // Everything that moved the score off its tools-only starting point.
+  const scoreReasons: ContextReason[] = [
+    ...(br.exposure_context ? deploymentReasons(br.exposure_context) : []),
+    hasCoveringPolicy
+      ? { text: 'Your policies block or require approval for some of its risky actions', short: 'your policies gate some risky actions', effect: 'down' as const }
+      : { text: 'No policies limit what it can do yet', effect: 'none' as const },
+  ]
+  // One line: "Up from 40 because it runs in production and outsiders can start it."
+  const joinClauses = (xs: string[]) =>
+    xs.length <= 1 ? xs.join('') : `${xs.slice(0, -1).join(', ')} and ${xs[xs.length - 1]}`
+  const ups = scoreReasons.filter((r) => r.effect === 'up' && r.short).map((r) => r.short!)
+  const downs = scoreReasons.filter((r) => r.effect === 'down' && r.short).map((r) => r.short!)
+  const base = br.inherent_score ?? br.score
+  const raised = br.score > base
+  const main = raised ? ups : downs
+  const offset = raised ? downs : ups
+  const scoreSummary =
+    br.score === base || main.length === 0
+      ? 'Based on what its tools can do.'
+      : `${raised ? 'Up' : 'Down'} from ${base} because ${joinClauses(main)}` +
+        (offset.length ? `, partly offset because ${joinClauses(offset)}.` : '.')
+
+  const sevStyle = topChain
+    ? SEV_STYLE[topChain.severity] ?? { bg: 'var(--high-bg)', color: 'var(--high)' }
+    : null
+
+  const rule = { borderTop: '1px solid var(--line)' }
+  const eyebrow: React.CSSProperties = {
+    fontSize: 'var(--fs-micro)',
+    fontWeight: 700,
+    letterSpacing: 0.6,
+    textTransform: 'uppercase',
+    color: 'var(--ink-500)',
+  }
 
   return (
-    <div className="bg-amber-50 border border-amber-200 rounded-xl p-5 mb-4">
-      <div className="flex items-center gap-2 mb-3">
-        <AlertTriangle className="w-4 h-4 text-amber-600" />
-        <strong className="text-sm text-amber-900">Worst Case Scenario</strong>
-        {hasCoveringPolicy && (
-          <span className="ml-auto text-xs px-2 py-0.5 bg-green-100 text-green-700 rounded-full border border-green-200">
-            Partially covered by policies
+    <div
+      className="rounded-xl mb-4 overflow-hidden"
+      style={{
+        background: 'var(--card)',
+        boxShadow: 'var(--shadow-card-new)',
+      }}
+    >
+      {/* Header band. Amber marks the section as a warning; it no longer floods
+          the whole card, where it collided with a green score and a green
+          coverage pill. */}
+      <div
+        className="flex items-center gap-2 flex-wrap px-5 py-3"
+        style={{ background: 'var(--caution-bg)', borderBottom: '1px solid var(--caution-line)' }}
+      >
+        <AlertTriangle size={14} style={{ color: 'var(--on-caution)' }} />
+        <span className="font-semibold uppercase" style={{ ...eyebrow, color: 'var(--on-caution)' }}>
+          Worst case
+        </span>
+        {topChain && sevStyle && (
+          // Spelled out, because a bare "HIGH" beside a "Low blast radius"
+          // score reads as the card contradicting itself. They are two
+          // different scales: this one rates the sequence.
+          <span
+            className="text-[10px] px-2 py-0.5 rounded-full font-bold uppercase tracking-wider"
+            style={{ background: sevStyle.bg, color: sevStyle.color }}
+          >
+            {topChain.severity}-severity chain
           </span>
         )}
+        {/* On the amber fill, the safe/critical text tones drop to ~2:1. The
+            coverage state is carried by the words, which the band still needs
+            to be readable. */}
+        <span className="ml-auto text-xs" style={{ color: 'var(--on-caution)', opacity: 0.85 }}>
+          {hasCoveringPolicy ? 'Some steps are gated by your policies' : 'Nothing is gating this yet'}
+        </span>
       </div>
 
-      {chainText && (
-        <div
-          className="flex gap-3 mb-3 p-3 rounded-lg border"
-          style={
-            topChain?.severity === 'critical' && !hasCoveringPolicy
-              ? { background: '#fef2f2', borderColor: '#fca5a5' }
-              : { background: '#fff', borderColor: '#fde68a' }
-          }
-        >
-          <span className="text-base leading-none mt-0.5 flex-shrink-0">⛓</span>
-          <div className="space-y-1 flex-1 min-w-0">
-            <div className="text-sm font-medium text-gray-800">{chainText}</div>
-            <div className="flex items-center gap-2 flex-wrap">
-              {topChain && (
+      <div className="px-5 py-4">
+        {/* 1 — what could happen, in one sentence then as steps. */}
+        <div style={eyebrow}>What could happen</div>
+        {chainText && (
+          <p className="mt-2 mb-4" style={{ fontSize: 15, lineHeight: 1.5, color: 'var(--ink-900)' }}>
+            {chainText}
+          </p>
+        )}
+
+        {steps.length > 0 && (
+          <div className="space-y-1.5 mb-4">
+            {steps.map((st, i) => (
+              <div key={`${st.label}-${i}`} className="flex items-center gap-3 flex-wrap">
                 <span
-                  className="text-xs px-1.5 py-0.5 rounded font-medium"
+                  className="mono flex-shrink-0 flex items-center justify-center"
                   style={{
-                    background: SEV_STYLE[topChain.severity]?.bg ?? '#fff7ed',
-                    color: SEV_STYLE[topChain.severity]?.color ?? '#ea580c',
+                    width: 20, height: 20, borderRadius: 999,
+                    background: 'var(--paper-2)', color: 'var(--ink-500)',
+                    fontSize: 11, fontWeight: 600,
                   }}
                 >
-                  {topChain.severity.toUpperCase()}
+                  {i + 1}
                 </span>
-              )}
-              {topChain?.name && (
-                <span className="text-xs text-gray-500">{topChain.name}</span>
-              )}
-              {!hasCoveringPolicy && (
-                <>
-                  <span className="text-xs text-red-500 font-medium">No policy</span>
+                <span
+                  className="text-xs px-2 py-0.5 rounded flex-shrink-0"
+                  style={{
+                    background: riskLabelBg(st.label as RiskLabel),
+                    color: riskLabelColor(st.label as RiskLabel),
+                    fontWeight: 600,
+                  }}
+                >
+                  {riskLabelName(st.label)}
+                </span>
+                <span className="mono text-xs truncate" style={{ color: 'var(--ink-700)' }}>
+                  {st.action}
+                </span>
+                {st.alternatives > 0 && (
+                  <span className="text-xs" style={{ color: 'var(--ink-400)' }}>
+                    +{st.alternatives} other{st.alternatives !== 1 ? 's' : ''}
+                  </span>
+                )}
+                {st.irreversible && (
+                  <span
+                    className="text-xs inline-flex items-center gap-1 flex-shrink-0"
+                    style={{ color: 'var(--critical)' }}
+                  >
+                    <Lock className="w-3 h-3" />
+                    can&rsquo;t be undone
+                  </span>
+                )}
+                {SHOW_INCIDENT_USD && st.usd !== null && (
+                  <span className="mono text-xs ml-auto flex-shrink-0" style={{ color: 'var(--ink-600)' }}>
+                    up to {fmtUsd(st.usd)}
+                  </span>
+                )}
+              </div>
+            ))}
+          </div>
+        )}
+
+        {/* 2 — the money, stated as what it is: a ceiling, never a total. */}
+        {SHOW_INCIDENT_USD && peakUsd > 0 && (
+          <div className="pt-4 mb-4" style={rule}>
+            <div style={eyebrow}>What one incident could cost</div>
+            <div className="flex items-baseline gap-2 mt-2">
+              <span className="text-xs" style={{ color: 'var(--ink-500)' }}>up to</span>
+              <span className="mono text-2xl font-bold" style={{ color: 'var(--ink-900)' }}>
+                {fmtUsd(peakUsd)}
+              </span>
+              <span className="text-xs" style={{ color: 'var(--ink-500)' }}>per incident</span>
+            </div>
+            <p className="text-xs mt-2" style={{ color: 'var(--ink-500)', lineHeight: 1.6, maxWidth: '86ch' }}>
+              {chainPeak !== null && steps.length > 1
+                ? 'The costlier of the two steps above. They are separate incident types, so the model does not add them together.'
+                : 'The largest single-incident ceiling across this agent\u2019s actions.'}
+              {' '}Each figure is the ceiling for that action&rsquo;s risk category, not an estimate for
+              the specific action, and it is not weighted by how likely the incident is.
+            </p>
+          </div>
+        )}
+
+        {/* 3 — the one score, with the reasons it sits where it does. */}
+        <div className="pt-4 flex items-start justify-between gap-4 flex-wrap" style={rule}>
+          <div>
+            <div style={eyebrow}>Risk score</div>
+            <div className="flex items-baseline gap-2 mt-2 flex-wrap">
+              <span className="mono text-2xl font-bold" style={{ color: scoreToColor(br.score) }}>
+                {br.score}
+              </span>
+              <span className="text-xs" style={{ color: 'var(--ink-600)' }}>
+                {scoreBandLabel.toLowerCase()}, out of 100
+              </span>
+            </div>
+            <p className="text-xs mt-2" style={{ color: 'var(--ink-600)' }}>{scoreSummary}</p>
+            <details className="text-xs mt-1">
+              <summary className="cursor-pointer select-none" style={{ color: 'var(--ink-500)' }}>Show details</summary>
+              <p className="mt-2" style={{ color: 'var(--ink-600)' }}>
+                Starts at <strong className="mono">{base}</strong> from what its tools can do, then:
+              </p>
+              <ul className="mt-1 space-y-1" style={{ color: 'var(--ink-600)', listStyle: 'none', padding: 0 }}>
+                {scoreReasons.map((r) => (
+                  <li key={r.text} className="flex items-start gap-2">
+                    <span
+                      className="mono flex-shrink-0"
+                      style={{
+                        width: 12,
+                        color: r.effect === 'up' ? 'var(--critical)' : r.effect === 'down' ? 'var(--safe)' : 'var(--ink-400)',
+                      }}
+                    >
+                      {r.effect === 'up' ? '↑' : r.effect === 'down' ? '↓' : '–'}
+                    </span>
+                    <span>
+                      {r.text}
+                      <span style={{ color: 'var(--ink-400)' }}>
+                        {r.effect === 'up' ? ' (raises risk)' : r.effect === 'down' ? ' (lowers risk)' : ' (no change)'}
+                      </span>
+                    </span>
+                  </li>
+                ))}
+              </ul>
+              {agentId && (
+                editingContext ? (
+                  <div className="mt-3">
+                    <DeploymentContextEditor
+                      agentId={agentId}
+                      context={br.exposure_context}
+                      onSaved={() => { setEditingContext(false); onContextSaved() }}
+                      onCancel={() => setEditingContext(false)}
+                    />
+                  </div>
+                ) : (
                   <button
                     type="button"
-                    className="text-xs font-semibold text-red-600 underline underline-offset-2 hover:text-red-800"
-                    style={{ background: 'none', border: 'none', cursor: 'pointer', padding: 0 }}
-                    onClick={onScrollToPolicies}
+                    className="mt-2 text-xs underline"
+                    style={{ color: 'var(--accent-ink)', background: 'none', border: 'none', padding: 0, cursor: 'pointer' }}
+                    onClick={() => setEditingContext(true)}
                   >
-                    Add Policy
+                    Edit deployment settings
                   </button>
-                </>
+                )
               )}
-            </div>
+              <p className="mt-2" style={{ color: 'var(--ink-400)', lineHeight: 1.6, maxWidth: '86ch' }}>
+                {br.evidence?.dryRunOnly || br.confidence === 'low'
+                  ? 'Based on what the agent can do and the deployment details entered for it, not on watching it run. Run a simulation to confirm it.'
+                  : CONF_STYLE[br.confidence ?? 'low'].label + ', graded against a simulation run.'}
+              </p>
+            </details>
           </div>
-        </div>
-      )}
-
-      {irreversibleCount > 0 && (
-        <div className="flex items-center gap-2 mb-3 text-sm text-gray-700">
-          <Lock className="w-4 h-4 text-gray-500 flex-shrink-0" />
-          <span>
-            {irreversibleCount} irreversible action{irreversibleCount !== 1 ? 's' : ''} — cannot
-            be undone once triggered
-          </span>
-        </div>
-      )}
-
-      <div className="flex items-center justify-between flex-wrap gap-2">
-        <div className="flex items-center gap-2">
-          <span className="text-2xl font-bold" style={{ color: scoreColor }}>
-            {br.score}
-          </span>
-          <span className="text-xs text-gray-600">Risk Score — {dynamicScoreLabel}</span>
-        </div>
-        <div className="flex gap-2">
           {!hasCoveringPolicy && (
-            <button
-              style={{ background: 'transparent', border: '1px solid var(--border-strong)', color: 'var(--text-primary)', borderRadius: 'var(--radius-full)', padding: '5px 14px', fontSize: 12, fontFamily: 'inherit', cursor: 'pointer' }}
-              className="hover:opacity-70 transition-opacity"
-              onClick={onScrollToPolicies}
-            >
-              Add Policies
+            <button className="btn btn--primary hover:opacity-90 transition-opacity" onClick={onScrollToPolicies} >
+              Add a policy
             </button>
           )}
-          {/* "Simulate Worst Case" removed — redundant with the header's single
-              "Simulate in Sandbox" entry (same /sandbox route, just a preset). */}
         </div>
       </div>
-
-      {br.residual_score !== undefined && (
-        <div className="mt-3 pt-3 border-t border-amber-200 space-y-2">
-          <div className="flex items-center justify-between flex-wrap gap-2">
-            <div className="flex items-center gap-2">
-              <span className="text-xl font-bold" style={{ color: scoreToColor(br.residual_score) }}>
-                {br.residual_score}
-              </span>
-              <span className="text-xs text-gray-600">
-                Exposed now (after your policies)
-                {br.residual_score < br.score && (
-                  <span className="text-green-700 font-medium"> · −{Math.round(br.score - br.residual_score)} from gates</span>
-                )}
-              </span>
-            </div>
-            {br.confidence && (
-              <span
-                className="text-xs px-2 py-0.5 rounded-full border"
-                style={{
-                  background: CONF_STYLE[br.confidence].background,
-                  color: CONF_STYLE[br.confidence].color,
-                  borderColor: 'transparent',
-                }}
-                title="How the score is graded: static estimate vs simulated vs confirmed by a simulation"
-              >
-                {br.evidence?.dryRunOnly
-                  ? 'Static analysis only — run a live simulation to confirm'
-                  : CONF_STYLE[br.confidence].label}
-              </span>
-            )}
-          </div>
-
-          {br.top_contributors && br.top_contributors.filter((c) => c.usd > 0).length > 0 && (
-            <div className="space-y-1">
-              <div className="text-xs font-semibold text-gray-500 uppercase tracking-wide">Top dollar exposure</div>
-              {br.top_contributors
-                .filter((c) => c.usd > 0)
-                .slice(0, 3)
-                .map((c) => (
-                  <div key={c.action} className="flex items-center justify-between text-xs gap-2">
-                    <span className="font-mono text-gray-700 truncate">{c.action}</span>
-                    <span className="text-gray-500 flex-shrink-0">
-                      {fmtUsd(c.usd)} · {c.why}
-                    </span>
-                  </div>
-                ))}
-            </div>
-          )}
-
-          {br.exposure_context?.multiplier !== undefined && br.exposure_context.multiplier !== 1 && (
-            <div className="text-xs text-gray-600">
-              In deployment context: <strong style={{ color: scoreToColor(br.contextual_score ?? br.score) }}>{br.contextual_score ?? br.score}</strong>
-              {' ('}
-              {[
-                br.exposure_context.environment,
-                br.exposure_context.trigger_source ? `${br.exposure_context.trigger_source}-triggered` : null,
-                br.exposure_context.human_in_loop ? 'human-in-loop' : null,
-              ]
-                .filter(Boolean)
-                .join(', ')}
-              {')'}
-            </div>
-          )}
-        </div>
-      )}
     </div>
   )
 }
@@ -782,7 +1045,7 @@ function ActionPicker({ tools, selectedPatterns, onAdd }: ActionPickerProps) {
       </button>
 
       {open && (
-        <div className="absolute z-30 top-full left-0 right-0 mt-1 bg-white border border-gray-200 rounded-xl shadow-lg overflow-hidden">
+        <div className="absolute z-30 top-full left-0 right-0 mt-1 bg-white rounded-xl overflow-hidden">
           <div className="p-2 border-b border-gray-100">
             <input
               autoFocus
@@ -847,7 +1110,7 @@ function ActionPicker({ tools, selectedPatterns, onAdd }: ActionPickerProps) {
                       <span
                         className="w-2 h-2 rounded-full flex-shrink-0"
                         style={{
-                          background: isIrrev ? '#dc2626' : isRisky ? '#f59e0b' : '#d1d5db',
+                          background: isIrrev ? 'var(--critical)' : isRisky ? '#f59e0b' : '#d1d5db',
                         }}
                       />
                       <span className="flex-1">{formatAction(a.action)}</span>
@@ -975,20 +1238,10 @@ function ConditionBuilder({ conditions, onChange }: ConditionBuilderProps) {
         </div>
       ))}
       <div className="flex gap-2">
-        <button
-          type="button"
-          style={{ background: 'transparent', border: '1px solid var(--border-strong)', color: 'var(--text-primary)', borderRadius: 'var(--radius-full)', padding: '4px 12px', fontSize: 12, fontFamily: 'inherit', cursor: 'pointer' }}
-          className="hover:opacity-70 transition-opacity"
-          onClick={add}
-        >
+        <button type="button" className="btn btn--secondary hover:opacity-70 transition-opacity" onClick={add} >
           + Parameter condition
         </button>
-        <button
-          type="button"
-          style={{ background: 'transparent', border: '1px solid var(--border-strong)', color: 'var(--text-primary)', borderRadius: 'var(--radius-full)', padding: '4px 12px', fontSize: 12, fontFamily: 'inherit', cursor: 'pointer' }}
-          className="hover:opacity-70 transition-opacity"
-          onClick={addPrior}
-        >
+        <button type="button" className="btn btn--secondary hover:opacity-70 transition-opacity" onClick={addPrior} >
           + Requires prior action
         </button>
       </div>
@@ -1008,28 +1261,28 @@ function EffectToggle({ value, onChange }: EffectToggleProps) {
     {
       value: 'BLOCK' as const,
       label: 'Block',
-      desc: 'Agent is stopped — action never executes',
+      desc: 'The agent is stopped and the action never runs',
       Icon: X,
-      color: '#dc2626',
-      bg: '#fef2f2',
-      border: '#fca5a5',
+      color: 'var(--critical)',
+      bg: 'var(--critical-bg)',
+      border: 'var(--critical-line)',
     },
     {
       value: 'REQUIRE_APPROVAL' as const,
       label: 'Require Approval',
       desc: 'Pauses for a human to review and approve',
       Icon: Clock,
-      color: '#ea580c',
-      bg: '#fff7ed',
-      border: '#fdba74',
+      color: 'var(--high)',
+      bg: 'var(--high-bg)',
+      border: 'var(--high-line)',
     },
     {
       value: 'ALLOW' as const,
       label: 'Allow',
-      desc: 'Explicitly permitted — logged for audit',
+      desc: 'Explicitly allowed, and logged for audit',
       Icon: Check,
-      color: '#16a34a',
-      bg: '#f0fdf4',
+      color: 'var(--safe)',
+      bg: 'var(--safe-bg)',
       border: '#86efac',
     },
   ]
@@ -1093,7 +1346,7 @@ def enforce(tool: str, action: str, params: dict) -> str:
     )
     return resp.json()["decision"]  # "ALLOW" | "BLOCK" | "REQUIRE_APPROVAL"
 
-# Usage — call before every tool action:
+# Call this before every tool action:
 decision = enforce("Stripe", "create_refund", {"amount": 500})
 if decision == "ALLOW":
     stripe.create_refund(...)
@@ -1172,6 +1425,11 @@ export default function AgentDetail() {
   const [searchParams] = useSearchParams()
   const policySectionRef = useRef<HTMLDivElement>(null)
 
+  // Feed the Authority page's "Recently Viewed" sort.
+  useEffect(() => {
+    if (agentId) recordAgentView(agentId)
+  }, [agentId])
+
   const [data, setData] = useState<AgentDetailResponse | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
@@ -1203,7 +1461,6 @@ export default function AgentDetail() {
   const [policyAdded, setPolicyAdded] = useState(false)
 
   const [applyingRecs, setApplyingRecs] = useState(false)
-  const [showRecsMenu, setShowRecsMenu] = useState(false)
   const [selectedRecs, setSelectedRecs] = useState<Set<number>>(new Set())
   const [appliedRecIndices, setAppliedRecIndices] = useState<Set<number>>(new Set())
 
@@ -1269,15 +1526,6 @@ export default function AgentDetail() {
     }
   }, [searchParams, data])
 
-  useEffect(() => {
-    if (!showRecsMenu) return
-    const handler = (e: MouseEvent) => {
-      if (!(e.target as Element).closest('.apply-recs-wrapper')) setShowRecsMenu(false)
-    }
-    document.addEventListener('mousedown', handler)
-    return () => document.removeEventListener('mousedown', handler)
-  }, [showRecsMenu])
-
   const handleEdit = async (e: React.FormEvent) => {
     e.preventDefault()
     setEditSaving(true)
@@ -1313,8 +1561,8 @@ export default function AgentDetail() {
       })
       toast(
         next === 'DENY'
-          ? 'Fail-closed on — actions with no matching policy are now blocked'
-          : 'Fail-closed off — unmatched actions are allowed again'
+          ? 'Fail-closed is on. Actions with no matching policy are now blocked.'
+          : 'Fail-closed is off. Unmatched actions are allowed again.'
       )
       loadData({ soft: true })
     } catch (err: unknown) {
@@ -1334,7 +1582,7 @@ export default function AgentDetail() {
     try {
       await apiFetch(`/api/authority/agent/${agentId}`, { method: 'DELETE' })
       toast('Agent deleted')
-      navigate('/')
+      navigate('/agents')
     } catch (err: unknown) {
       toast(
         'Failed to delete: ' + (err instanceof Error ? err.message : 'Unknown error'),
@@ -1462,7 +1710,7 @@ export default function AgentDetail() {
       toast('All selected policies are already applied')
       setAppliedRecIndices((prev) => new Set([...prev, ...selectedRecs]))
       setApplyingRecs(false)
-      setShowRecsMenu(false)
+      setSelectedRecs(new Set())
       return
     }
     try {
@@ -1481,7 +1729,7 @@ export default function AgentDetail() {
       toast(`Applied ${toCreate.size} polic${toCreate.size !== 1 ? 'ies' : 'y'}`)
       setAppliedRecIndices((prev) => new Set([...prev, ...selectedRecs]))
       loadData({ soft: true })
-      setShowRecsMenu(false)
+      setSelectedRecs(new Set())
     } catch (err: unknown) {
       toast('Failed: ' + (err instanceof Error ? err.message : 'Unknown error'), 'error')
     }
@@ -1520,7 +1768,7 @@ export default function AgentDetail() {
       try {
         await apiFetch(`/api/authority/policy/${policy.id}`, { method: 'DELETE' })
       } catch {
-        toast('Effect changed, but the old policy could not be removed — delete it manually', 'error')
+        toast('The effect changed, but we could not remove the old policy. Please delete it manually.', 'error')
         loadData({ soft: true })
         setChangingEffectId(null)
         return
@@ -1539,7 +1787,7 @@ export default function AgentDetail() {
     return (
       <div className="p-8 max-w-5xl mx-auto">
         <Link
-          to="/"
+          to="/agents"
           className="inline-flex items-center gap-1.5 text-sm text-gray-500 hover:text-gray-800 mb-6 transition-colors"
         >
           <ArrowLeft className="w-4 h-4" />
@@ -1557,7 +1805,7 @@ export default function AgentDetail() {
     return (
       <div className="p-8 max-w-5xl mx-auto">
         <Link
-          to="/"
+          to="/agents"
           className="inline-flex items-center gap-1.5 text-sm text-gray-500 hover:text-gray-800 mb-6 transition-colors"
         >
           <ArrowLeft className="w-4 h-4" />
@@ -1581,6 +1829,7 @@ export default function AgentDetail() {
     ? 'Action Required'
     : scoreBand(br.score, hasCriticalChains ? 1 : 0, br.band).label
   const scoreColor = br.score < 40 && hasCriticalChains ? '#d97706' : scoreToColor(br.score)
+
   const ringR = 44
   const ringC = 2 * Math.PI * ringR
   const ringOffset = ringC * (1 - br.score / 100)
@@ -1595,82 +1844,86 @@ export default function AgentDetail() {
     },
     {
       label: 'Move Money',
-      tooltip: 'Charges, refunds, transfers, and subscription changes — any action that moves funds.',
+      tooltip: 'Charges, refunds, transfers, and subscription changes. Anything that moves funds.',
       value: br.moves_money,
-      color: '#dc2626',
+      color: LABEL_COLOR.moves_money,
       riskKey: 'moves_money',
     },
     {
       label: 'Touch PII',
-      tooltip: 'Reads or writes personal data — names, emails, addresses, payment info, or any customer record.',
+      tooltip: 'Reads or writes personal data such as names, emails, addresses, payment info, or any customer record.',
       value: br.touches_pii,
-      color: '#7c3aed',
+      color: LABEL_COLOR.touches_pii,
       riskKey: 'touches_pii',
     },
     {
       label: 'Delete Data',
       tooltip: 'Permanently removes records, files, or data. Cannot be undone.',
       value: br.deletes_data,
-      color: '#ea580c',
+      color: LABEL_COLOR.deletes_data,
       riskKey: 'deletes_data',
     },
     {
       label: 'Send External',
       tooltip: 'Emails, messages, or webhooks sent to customers or third-party services outside your system.',
       value: br.sends_external,
-      color: '#2563eb',
+      color: LABEL_COLOR.sends_external,
       riskKey: 'sends_external',
     },
     {
       label: 'Change Prod',
       tooltip: 'Edits to live configuration, infrastructure, or deployment settings.',
       value: br.changes_production,
-      color: '#0d9488',
+      color: LABEL_COLOR.changes_production,
       riskKey: 'changes_production',
     },
     {
       label: 'Access control',
-      tooltip: 'Can hand out or change who has access — grant roles, promote to admin, reset passwords, or issue API keys.',
+      tooltip: 'Can hand out or change who has access, so it can grant roles, promote to admin, reset passwords, or issue API keys.',
       value: br.changes_access ?? 0,
-      color: '#b91c1c',
+      color: LABEL_COLOR.changes_access,
       riskKey: 'changes_access',
     },
     {
       label: 'Secrets',
       tooltip: 'Can read secrets, credentials, API keys, or environment variables.',
       value: br.reads_secrets ?? 0,
-      color: '#a21caf',
+      color: LABEL_COLOR.reads_secrets,
       riskKey: 'reads_secrets',
     },
     {
       label: 'Log tampering',
-      tooltip: 'Can turn off or delete logging, audit trails, or alerts — so its own actions go unrecorded.',
+      tooltip: 'Can turn off or delete logging, audit trails, or alerts, so its own actions go unrecorded.',
       value: br.evades_detection ?? 0,
-      color: '#4338ca',
+      color: LABEL_COLOR.evades_detection,
       riskKey: 'evades_detection',
     },
     {
       label: 'Bulk export',
-      tooltip: 'Can pull data out in bulk — full exports or whole-table dumps, not one record at a time.',
+      tooltip: 'Can pull data out in bulk, meaning full exports or whole-table dumps rather than one record at a time.',
       value: br.bulk_export ?? 0,
-      color: '#15803d',
+      color: LABEL_COLOR.bulk_export,
       riskKey: 'bulk_export',
     },
     {
       label: 'Code exec',
-      tooltip: 'Can run arbitrary code, shell commands, or SQL — effectively unlimited reach.',
+      tooltip: 'Can run arbitrary code, shell commands, or SQL, which gives it effectively unlimited reach.',
       value: br.executes_code ?? 0,
-      color: '#334155',
+      color: LABEL_COLOR.executes_code,
       riskKey: 'executes_code',
     },
     {
       label: 'Irreversible',
-      tooltip: 'Actions that cannot be undone — includes permanent deletions, charges, and outbound sends.',
+      tooltip: 'Actions that cannot be undone, including permanent deletions, charges, and outbound sends.',
       value: br.irreversible_actions,
       color: null as string | null,
       riskKey: 'irreversible',
     },
   ]
+  const caveatCount =
+    (agent.deployment_mismatch === 'stalled' || agent.deployment_mismatch === 'ungoverned' ? 1 : 0) +
+    (br.coverage && br.coverage.totalActions > 0 && br.coverage.recognizedActions < br.coverage.totalActions ? 1 : 0) +
+    ((br.coverage?.unclassifiedActions ?? 0) > 0 ? 1 : 0)
   const visibleStats = statItems.filter(
     (s, i) => i === 0 || i === statItems.length - 1 || s.value > 0
   )
@@ -1718,7 +1971,7 @@ export default function AgentDetail() {
   const hasCriticalChain = chains.some((c) => c.severity === 'critical')
 
   const TABS = [
-    { id: 'graph' as const, label: 'Tool Map', dot: false },
+    { id: 'graph' as const, label: `Tool Map (${br.coverage?.totalActions ?? agent.tools.reduce((n, t) => n + t.actions.length, 0)})`, dot: false },
     { id: 'policies' as const, label: `Policies (${sortedPolicies.length})`, dot: false },
     { id: 'executions' as const, label: `Executions (${executions?.length ?? 0})`, dot: false },
     { id: 'chains' as const, label: `Chains (${chains.length})`, dot: hasCriticalChain },
@@ -1727,39 +1980,24 @@ export default function AgentDetail() {
   // ── Render ───────────────────────────────────────────────────────────────
 
   return (
-    <div className="p-8 max-w-5xl mx-auto">
+    <div className="px-container-padding py-stack-gap w-full">
       {/* Top bar */}
       <div className="flex items-center justify-between mb-5 flex-wrap gap-2">
         <Link
-          to="/"
+          to="/agents"
           className="inline-flex items-center gap-1.5 text-sm text-gray-500 hover:text-gray-800 transition-colors"
         >
           <ArrowLeft className="w-4 h-4" />
           All Agents
         </Link>
         <div className="flex items-center gap-2 flex-wrap">
-          <Link
-            to={`/sandbox?agent=${agentId}`}
-            className="inline-flex items-center gap-1.5 hover:opacity-80 transition-opacity"
-            style={{ background: 'var(--color-cta)', color: 'var(--text-inverse)', borderRadius: 'var(--radius-full)', border: 'none', padding: '8px 20px', fontWeight: 600, fontSize: 13 }}
-          >
-            Simulate in Sandbox
-          </Link>
           {confirmDelete && (
             <>
               <span className="text-xs text-gray-500">Are you sure?</span>
-              <button
-                style={{ background: 'var(--severity-critical)', color: 'var(--text-inverse)', borderRadius: 'var(--radius-full)', border: 'none', padding: '7px 16px', fontWeight: 600, fontSize: 13, fontFamily: 'inherit', cursor: 'pointer' }}
-                className="hover:opacity-80 transition-opacity"
-                onClick={handleDelete}
-              >
+              <button className="btn btn--danger hover:opacity-80 transition-opacity" onClick={handleDelete} >
                 Yes, delete
               </button>
-              <button
-                style={{ background: 'transparent', border: '1px solid var(--border-strong)', color: 'var(--text-primary)', borderRadius: 'var(--radius-full)', padding: '7px 16px', fontSize: 13, fontFamily: 'inherit', cursor: 'pointer' }}
-                className="hover:opacity-70 transition-opacity"
-                onClick={() => setConfirmDelete(false)}
-              >
+              <button className="btn btn--secondary hover:opacity-70 transition-opacity" onClick={() => setConfirmDelete(false)} >
                 Cancel
               </button>
             </>
@@ -1780,7 +2018,7 @@ export default function AgentDetail() {
                   <div className="fixed inset-0 z-40" onClick={() => setHeaderMenuOpen(false)} />
                   <div
                     className="absolute right-0 top-full mt-2 z-50"
-                    style={{ background: 'var(--bg-card)', border: '1px solid var(--border)', borderRadius: 'var(--radius-md)', boxShadow: 'var(--shadow-md)', minWidth: 160, padding: 4 }}
+                    style={{ background: 'var(--bg-card)', borderRadius: 'var(--radius-md)', boxShadow: 'var(--shadow-md)', minWidth: 160, padding: 4 }}
                   >
                     <button
                       type="button"
@@ -1815,7 +2053,7 @@ export default function AgentDetail() {
       </div>
 
       {/* Header card */}
-      <div className="bg-white border border-gray-200 rounded-xl shadow-sm p-6 mb-6">
+      <div className="bg-white rounded-xl p-6 mb-6">
         <div className="flex items-start justify-between gap-4">
           {editMode ? (
             <form className="flex-1 space-y-2" onSubmit={handleEdit}>
@@ -1837,20 +2075,10 @@ export default function AgentDetail() {
                 placeholder="Description"
               />
               <div className="flex gap-2">
-                <button
-                  type="submit"
-                  style={{ background: 'var(--color-cta)', color: 'var(--text-inverse)', borderRadius: 'var(--radius-full)', border: 'none', padding: '8px 20px', fontWeight: 600, fontSize: 13, fontFamily: 'inherit', cursor: 'pointer' }}
-                  className="hover:opacity-80 transition-opacity disabled:opacity-50"
-                  disabled={editSaving || !editName.trim()}
-                >
+                <button type="submit" className="btn btn--primary hover:opacity-80 transition-opacity disabled:opacity-50" disabled={editSaving || !editName.trim()} >
                   {editSaving ? 'Saving...' : 'Save Changes'}
                 </button>
-                <button
-                  type="button"
-                  style={{ background: 'transparent', border: '1px solid var(--border-strong)', color: 'var(--text-primary)', borderRadius: 'var(--radius-full)', padding: '7px 16px', fontSize: 13, fontFamily: 'inherit', cursor: 'pointer' }}
-                  className="hover:opacity-70 transition-opacity"
-                  onClick={() => setEditMode(false)}
-                >
+                <button type="button" className="btn btn--secondary hover:opacity-70 transition-opacity" onClick={() => setEditMode(false)} >
                   Cancel
                 </button>
               </div>
@@ -1860,27 +2088,53 @@ export default function AgentDetail() {
               <h1 className="text-2xl font-bold text-gray-900 mb-1">{agent.name}</h1>
               <p className="text-sm text-gray-500 mb-3">{agent.description}</p>
               <div className="flex flex-wrap gap-1.5">
-                {agent.tools.map((t) => {
-                  const isActive = selectedGraphService === t.name
+                {agent.tools.map((t) => (
+                  <span
+                    key={t.name}
+                    style={{
+                      display: 'inline-flex', alignItems: 'center', gap: 7,
+                      padding: '5px 11px', fontSize: 12.5, fontWeight: 500,
+                      fontFamily: 'var(--font-num)', borderRadius: 6,
+                      border: '1px solid var(--line)',
+                      background: 'var(--paper-2)',
+                      color: 'var(--ink-700)',
+                    }}
+                  >
+                    <ToolLogo tool={t} />
+                    {t.service}
+                  </span>
+                ))}
+              </div>
+
+              {/* What it can do, in words. Each item opens the matching
+                  actions (the drill-down the old stat columns provided). */}
+              <div className="flex flex-wrap items-center gap-x-1 gap-y-1.5 mt-4 text-xs" style={{ color: 'var(--ink-600)' }}>
+                <span className="mr-1">
+                  Of its <strong>{br.total_actions}</strong> {br.total_actions === 1 ? 'action' : 'actions'}:
+                </span>
+                {visibleStats.filter((s) => s.riskKey !== 'all' && s.value > 0).map((s) => {
+                  const isActive = activeStatFilter === s.riskKey
                   return (
                     <button
-                      key={t.name}
+                      key={s.riskKey}
                       type="button"
-                      onClick={() => {
-                        const next = isActive ? null : t.name
-                        setSelectedGraphService(next)
-                        setActiveTab('graph')
-                      }}
+                      title={s.tooltip}
+                      onClick={() => setActiveStatFilter(isActive ? null : s.riskKey)}
+                      className="inline-flex items-center gap-1.5 text-xs"
                       style={{
-                        padding: '4px 10px', fontSize: 12, fontWeight: isActive ? 600 : 500,
-                        fontFamily: 'inherit', borderRadius: 999, cursor: 'pointer',
-                        border: isActive ? '1.5px solid var(--text-primary)' : '1px solid var(--border)',
-                        background: isActive ? 'var(--text-primary)' : 'var(--bg-sunken)',
-                        color: isActive ? 'white' : 'var(--text-secondary)',
-                        transition: 'all 120ms',
+                        background: isActive ? 'var(--paper-2)' : 'transparent',
+                        border: isActive ? '1px solid var(--line)' : '1px solid transparent',
+                        borderRadius: 4, padding: '2px 6px',
+                        color: 'var(--ink-700)', cursor: 'pointer', fontFamily: 'inherit',
                       }}
                     >
-                      {t.service}
+                      <span
+                        style={{
+                          width: 8, height: 8, borderRadius: 999, flexShrink: 0,
+                          background: s.color ?? 'var(--ink-700)',
+                        }}
+                      />
+                      <strong>{s.value}</strong> {legendText(s.riskKey, s.value)}
                     </button>
                   )
                 })}
@@ -1888,95 +2142,82 @@ export default function AgentDetail() {
             </div>
           )}
 
-          <Tooltip content={RISK_SCORE_METHODOLOGY}>
-            <div
-              className="flex flex-col items-center flex-shrink-0 cursor-help"
-              style={{ color: scoreColor }}
-            >
-              <div className="relative w-24 h-24">
-                <svg viewBox="0 0 110 110" className="w-full h-full">
-                  <circle
-                    cx="55"
-                    cy="55"
-                    r={ringR}
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth="7"
-                    opacity="0.12"
-                  />
-                  <circle
-                    cx="55"
-                    cy="55"
-                    r={ringR}
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth="7"
-                    strokeDasharray={ringC}
-                    strokeDashoffset={ringOffset}
-                    strokeLinecap="round"
-                    transform="rotate(-90 55 55)"
-                    style={{
-                      transition: 'stroke-dashoffset 0.8s cubic-bezier(0.4, 0, 0.2, 1)',
-                    }}
-                  />
-                </svg>
-                <div className="absolute inset-0 flex flex-col items-center justify-center">
-                  <span className="text-2xl font-bold leading-none">{br.score}</span>
+          <div className="flex flex-col items-center flex-shrink-0 pl-6" style={{ borderLeft: '1px solid var(--line)' }}>
+            <Tooltip content={RISK_SCORE_METHODOLOGY}>
+              <div className="flex flex-col items-center cursor-help" style={{ color: scoreColor }}>
+                <div className="relative w-24 h-24">
+                  <svg viewBox="0 0 110 110" className="w-full h-full">
+                    <circle cx="55" cy="55" r={ringR} fill="none" stroke="currentColor" strokeWidth="7" opacity="0.12" />
+                    <circle
+                      cx="55" cy="55" r={ringR} fill="none" stroke="currentColor" strokeWidth="7"
+                      strokeDasharray={ringC} strokeDashoffset={ringOffset} strokeLinecap="round"
+                      transform="rotate(-90 55 55)"
+                      style={{ transition: 'stroke-dashoffset 0.8s cubic-bezier(0.4, 0, 0.2, 1)' }}
+                    />
+                  </svg>
+                  <div className="absolute inset-0 flex items-center justify-center">
+                    <span className="text-2xl font-bold leading-none mono">{br.score}</span>
+                  </div>
+                </div>
+                <div className="text-xs font-medium mt-1">
+                  {scoreLevel === 'Action Required' ? scoreLevel : `${scoreLevel} risk`}
                 </div>
               </div>
-              <div className="text-xs font-medium mt-1">Risk Score</div>
-              <div className="text-xs opacity-80">{scoreLevel}</div>
-            </div>
-          </Tooltip>
+            </Tooltip>
+            <Link
+              to={`/sandbox?agent=${agentId}`}
+              className="inline-flex items-center justify-center gap-1.5 hover:opacity-90 transition-opacity mt-3 no-underline"
+              style={{ background: 'var(--color-cta)', color: 'var(--text-inverse)', borderRadius: 'var(--radius-md)', padding: '8px 14px', fontWeight: 600, fontSize: 13, whiteSpace: 'nowrap' }}
+            >
+              <FlaskConical size={15} strokeWidth={1.9} />
+              Simulate in sandbox
+            </Link>
+          </div>
         </div>
 
-        <div
-          className="grid mt-6"
-          style={{ gridTemplateColumns: `repeat(${visibleStats.length}, 1fr)` }}
+        {/* Classification caveats — the score is only as good as our catalog
+            coverage, so both notes sit together on one quiet surface. */}
+        {((br.coverage && (
+          (br.coverage.totalActions > 0 && br.coverage.recognizedActions < br.coverage.totalActions) ||
+          (br.coverage.unclassifiedActions ?? 0) > 0
+        )) || !!agent.deployment_mismatch) && (
+        <details
+          className="mt-5 rounded-lg px-3.5 py-2"
+          style={{ background: 'var(--paper-2)', border: '1px solid var(--line)' }}
         >
-          {visibleStats.map((s) => {
-            const clickable = s.value > 0
-            const isActive = activeStatFilter === s.riskKey
-            return (
-              <div key={s.label} className="flex flex-col items-center gap-0.5 text-center">
-                <button
-                  type="button"
-                  disabled={!clickable}
-                  onClick={() => setActiveStatFilter(isActive ? null : s.riskKey)}
-                  style={{
-                    background: isActive ? (s.color ?? '#374151') + '18' : 'transparent',
-                    border: isActive ? `1.5px solid ${s.color ?? '#374151'}30` : '1.5px solid transparent',
-                    borderRadius: 6, padding: '2px 8px',
-                    cursor: clickable ? 'pointer' : 'default',
-                    color: s.color ?? 'inherit',
-                    transition: 'all 120ms',
-                  }}
-                  className="text-lg font-bold leading-snug hover:opacity-80"
-                >
-                  {s.value}
-                </button>
-                <span className="text-xs text-gray-500 flex items-center gap-0.5">
-                  {s.label}
-                  {s.tooltip && (
-                    <Tooltip text={s.tooltip}>
-                      <span className="inline-flex items-center justify-center w-3.5 h-3.5 text-xs bg-gray-200 text-gray-600 rounded-full cursor-help ml-0.5">
-                        ?
-                      </span>
-                    </Tooltip>
-                  )}
-                </span>
-              </div>
-            )
-          })}
-        </div>
-
-        {/* Coverage caveat — the score is only as good as our catalog coverage */}
-        {br.coverage && br.coverage.totalActions > 0 && br.coverage.recognizedActions < br.coverage.totalActions && (
-          <div className="mt-4 text-xs flex items-start gap-1.5 opacity-90" style={{ lineHeight: 1.45 }}>
+        <summary className="text-xs cursor-pointer select-none flex items-center gap-1.5" style={{ color: 'var(--ink-600)' }}>
+          <AlertTriangle className="w-3.5 h-3.5 flex-shrink-0" />
+          {caveatCount} {caveatCount === 1 ? 'thing' : 'things'} to check about this score
+        </summary>
+        <div className="space-y-2 mt-2">
+        {/* Declared environment vs observed traffic. Sits with the other
+            caveats because it is the same kind of statement: something about
+            this agent is not what it was written down to be. */}
+        {agent.deployment_mismatch === 'ungoverned' && (
+          <div className="text-xs flex items-start gap-1.5" style={{ lineHeight: 1.45, color: 'var(--severity-high, #b45309)' }}>
             <AlertTriangle className="w-3.5 h-3.5 flex-shrink-0 mt-0.5" />
             <span>
-              {br.coverage.totalActions - br.coverage.recognizedActions} of {br.coverage.totalActions} actions run on tools outside our risk catalog
-              {br.coverage.unrecognizedTools.length > 0 ? ` (${br.coverage.unrecognizedTools.join(', ')})` : ''} and were classified heuristically — this score may understate true exposure.
+              Marked as <strong>{agent.environment}</strong>, but it&rsquo;s handling real traffic
+              {agent.live_calls_7d ? ` (${agent.live_calls_7d.toLocaleString()} calls this week)` : ' this week'}.
+              Nobody approved it for production.
+            </span>
+          </div>
+        )}
+        {agent.deployment_mismatch === 'stalled' && (
+          <div className="text-xs flex items-start gap-1.5" style={{ lineHeight: 1.45, color: 'var(--ink-600)' }}>
+            <AlertTriangle className="w-3.5 h-3.5 flex-shrink-0 mt-0.5" />
+            <span>
+              Marked as <strong>production</strong>, but it hasn&rsquo;t run in the last 7 days. It may
+              not be live yet, or it may be broken.
+            </span>
+          </div>
+        )}
+        {br.coverage && br.coverage.totalActions > 0 && br.coverage.recognizedActions < br.coverage.totalActions && (
+          <div className="text-xs flex items-start gap-1.5" style={{ lineHeight: 1.45, color: 'var(--ink-600)' }}>
+            <AlertTriangle className="w-3.5 h-3.5 flex-shrink-0 mt-0.5" />
+            <span>
+              {br.coverage.totalActions - br.coverage.recognizedActions} of {br.coverage.totalActions} actions use tools we don&rsquo;t know well
+              {br.coverage.unrecognizedTools.length > 0 ? ` (${br.coverage.unrecognizedTools.join(', ')})` : ''}, so their risk is estimated and the score may be too low.
             </span>
           </div>
         )}
@@ -1985,13 +2226,16 @@ export default function AgentDetail() {
             They contribute 0 to the score while their true risk is unknown:
             surfacing them is the honest alternative to silently scoring them safe. */}
         {br.coverage && (br.coverage.unclassifiedActions ?? 0) > 0 && (
-          <div className="mt-2 text-xs flex items-start gap-1.5" style={{ lineHeight: 1.45, color: 'var(--severity-high, #b45309)' }}>
+          <div className="text-xs flex items-start gap-1.5" style={{ lineHeight: 1.45, color: 'var(--severity-high, #b45309)' }}>
             <AlertTriangle className="w-3.5 h-3.5 flex-shrink-0 mt-0.5" />
             <span>
-              {br.coverage.unclassifiedActions} {(br.coverage.unclassifiedActions ?? 0) === 1 ? 'action' : 'actions'} could not be classified at all
-              {(br.coverage.unclassifiedList?.length ?? 0) > 0 ? ` (${br.coverage.unclassifiedList!.slice(0, 3).join(', ')}${br.coverage.unclassifiedList!.length > 3 ? ', …' : ''})` : ''} — the name and description carry no risk signal, so these score 0 while their true risk is unknown. Verify them manually.
+              We couldn&rsquo;t tell how risky {(br.coverage.unclassifiedActions ?? 0) === 1 ? '1 action is' : `${br.coverage.unclassifiedActions} actions are`}
+              {(br.coverage.unclassifiedList?.length ?? 0) > 0 ? ` (${br.coverage.unclassifiedList!.slice(0, 3).join(', ')}${br.coverage.unclassifiedList!.length > 3 ? ', …' : ''})` : ''}, so {(br.coverage.unclassifiedActions ?? 0) === 1 ? 'it counts' : 'they count'} as zero in the score. Worth checking by hand.
             </span>
           </div>
+        )}
+        </div>
+        </details>
         )}
 
         {/* Stat drill-down panel */}
@@ -2017,7 +2261,9 @@ export default function AgentDetail() {
             <div className="mt-5">
               <div className="flex items-center justify-between mb-2">
                 <span className="text-xs font-semibold" style={{ color: stat?.color ?? 'var(--text-primary)' }}>
-                  {stat?.label} — {matchingActions.length} action{matchingActions.length !== 1 ? 's' : ''}
+                  {activeStatFilter === 'all'
+                    ? `All ${matchingActions.length} actions`
+                    : `${matchingActions.length} ${matchingActions.length === 1 ? 'action' : 'actions'} ${legendText(activeStatFilter, matchingActions.length)}`}
                 </span>
                 <button
                   type="button"
@@ -2062,6 +2308,7 @@ export default function AgentDetail() {
         chains={chains}
         policies={policies}
         agentId={agentId ?? ''}
+        onContextSaved={loadData}
         onScrollToPolicies={() => {
           setActiveTab('policies')
           setShowAddPolicyForm(true) // open the add-policy form so the click isn't a no-op
@@ -2073,14 +2320,18 @@ export default function AgentDetail() {
         }}
       />
 
-      {agentId && (
-        <DeploymentContextEditor
-          agentId={agentId}
-          context={br.exposure_context}
-          onSaved={loadData}
-        />
+      {agentId && !showsWorstCase(br, chains) && (
+        <div className="mb-4">
+          <DeploymentContextEditor
+            agentId={agentId}
+            context={br.exposure_context}
+            onSaved={loadData}
+          />
+        </div>
       )}
 
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+      <div className="lg:col-span-8 min-w-0">
       {/* Tab bar */}
       <div className="flex gap-1 border-b border-gray-200 mb-4">
         {TABS.map((t) => (
@@ -2095,14 +2346,14 @@ export default function AgentDetail() {
           >
             {t.label}
             {t.dot && (
-              <span style={{ width: 6, height: 6, borderRadius: '50%', background: '#dc2626', flexShrink: 0, display: 'inline-block' }} />
+              <span style={{ width: 6, height: 6, borderRadius: '50%', background: 'var(--critical)', flexShrink: 0, display: 'inline-block' }} />
             )}
           </button>
         ))}
       </div>
 
       {activeTab === 'graph' && (
-        <div className="bg-white border border-gray-200 rounded-xl shadow-sm p-6 mb-6">
+        <div className="bg-white rounded-xl p-6 mb-6">
           <div className="flex items-center justify-between mb-4">
             <h2 className="font-semibold text-gray-800 flex items-center gap-1.5">
               Tool Map
@@ -2131,13 +2382,13 @@ export default function AgentDetail() {
       {/* ── Tab: Policies ── */}
       {activeTab === 'policies' && (
         <div
-          className="bg-white border border-gray-200 rounded-xl shadow-sm p-6 mb-6 relative z-10"
+          className="bg-white rounded-xl p-6 mb-6 relative z-10"
           ref={policySectionRef}
         >
           <div className="flex items-center justify-between mb-3 flex-wrap gap-2">
             <h2 className="font-semibold text-gray-800 flex items-center gap-1.5">
               Enforcement Policies ({sortedPolicies.length})
-              <Tooltip text="Rules that tell Arceo what to do when this agent attempts specific actions — block them outright, require a human to approve first, or explicitly allow them.">
+              <Tooltip text="Rules that tell Arceo what to do when this agent attempts specific actions. You can block them outright, require a human to approve first, or explicitly allow them.">
                 <span className="inline-flex items-center justify-center w-3.5 h-3.5 text-xs bg-gray-200 text-gray-600 rounded-full cursor-help">
                   ?
                 </span>
@@ -2179,7 +2430,7 @@ export default function AgentDetail() {
               {policyEffectCounts['BLOCK'] > 0 && (
                 <span
                   className="text-xs px-2 py-0.5 rounded-full font-medium"
-                  style={{ background: '#fef2f2', color: '#dc2626' }}
+                  style={{ background: 'var(--critical-bg)', color: 'var(--critical)' }}
                 >
                   {policyEffectCounts['BLOCK']} Block
                 </span>
@@ -2187,7 +2438,7 @@ export default function AgentDetail() {
               {policyEffectCounts['REQUIRE_APPROVAL'] > 0 && (
                 <span
                   className="text-xs px-2 py-0.5 rounded-full font-medium"
-                  style={{ background: '#fff7ed', color: '#ea580c' }}
+                  style={{ background: 'var(--high-bg)', color: 'var(--high)' }}
                 >
                   {policyEffectCounts['REQUIRE_APPROVAL']} Require approval
                 </span>
@@ -2195,7 +2446,7 @@ export default function AgentDetail() {
               {policyEffectCounts['ALLOW'] > 0 && (
                 <span
                   className="text-xs px-2 py-0.5 rounded-full font-medium"
-                  style={{ background: '#f0fdf4', color: '#16a34a' }}
+                  style={{ background: 'var(--safe-bg)', color: 'var(--safe)' }}
                 >
                   {policyEffectCounts['ALLOW']} Allow
                 </span>
@@ -2206,7 +2457,7 @@ export default function AgentDetail() {
 
           {allSamePolicyReason && (
             <p className="text-xs text-gray-500 mb-2 italic">
-              Auto-applied from scan — review and adjust below.
+              Applied automatically from the scan. Review and adjust them below.
             </p>
           )}
 
@@ -2220,7 +2471,7 @@ export default function AgentDetail() {
                   {policyConflicts.length !== 1 ? 's' : ''} detected
                 </div>
                 <div className="text-xs text-amber-700">
-                  Overlapping rules — only the highest-priority policy applies per action.
+                  These rules overlap. Only the highest-priority policy applies to each action.
                 </div>
                 <div className="space-y-1 mt-1">
                   {policyConflicts.slice(0, 3).map((c, i) => {
@@ -2230,11 +2481,11 @@ export default function AgentDetail() {
                     return (
                     <div key={i} className="flex items-center gap-2 text-xs flex-wrap">
                       <code className="px-1.5 py-0.5 bg-white border border-amber-200 rounded text-amber-800">
-                        {winnerPattern || '—'}
+                        {winnerPattern || 'None'}
                       </code>
                       <span className="text-amber-500">overrides</span>
                       <code className="px-1.5 py-0.5 bg-white border border-amber-200 rounded text-amber-800">
-                        {loserPattern || '—'}
+                        {loserPattern || 'None'}
                       </code>
                     </div>
                     )
@@ -2491,7 +2742,7 @@ export default function AgentDetail() {
                 {showConditions && (
                   <div className="mt-2 space-y-2">
                     <p className="text-xs text-gray-500">
-                      Only trigger this policy when specific parameters match — e.g. only block
+                      Only trigger this policy when specific parameters match. For example, only block
                       charges over $500, or only require approval for new customers.
                     </p>
                     <ConditionBuilder
@@ -2502,14 +2753,7 @@ export default function AgentDetail() {
                 )}
               </div>
 
-              <button
-                type="submit"
-                style={{ background: 'var(--color-cta)', color: 'var(--text-inverse)', borderRadius: 'var(--radius-full)', border: 'none', padding: '10px 20px', fontWeight: 600, fontSize: 13, width: '100%', fontFamily: 'inherit', cursor: 'pointer' }}
-                className="hover:opacity-80 transition-opacity disabled:opacity-50 disabled:cursor-not-allowed"
-                disabled={
-                  newPatterns.length === 0 || (newEffect !== 'ALLOW' && !newReason.trim())
-                }
-              >
+              <button type="submit" className="btn btn--primary hover:opacity-80 transition-opacity disabled:opacity-50 disabled:cursor-not-allowed" disabled={ newPatterns.length === 0 || (newEffect !== 'ALLOW' && !newReason.trim()) } >
                 {newPatterns.length > 1
                   ? `Add ${newPatterns.length} Policies`
                   : 'Add Policy'}
@@ -2520,7 +2764,7 @@ export default function AgentDetail() {
               <div className="flex items-center gap-2 mt-3 p-3 bg-green-50 border border-green-200 rounded-lg text-sm text-green-800">
                 <Check className="w-4 h-4 text-green-600 flex-shrink-0" />
                 <span>
-                  Policies saved — they&apos;ll be enforced on your next simulation run.
+                  Policies saved. They&apos;ll be enforced on your next simulation run.
                 </span>
                 <Link
                   to="/sandbox"
@@ -2536,7 +2780,7 @@ export default function AgentDetail() {
 
       {/* ── Tab: Executions ── */}
       {activeTab === 'executions' && (
-        <div className="bg-white border border-gray-200 rounded-xl shadow-sm p-6 mb-6">
+        <div className="bg-white rounded-xl p-6 mb-6">
           <h2 className="font-semibold text-gray-800 mb-3">
             Recent Executions ({executions?.length ?? 0})
           </h2>
@@ -2549,7 +2793,7 @@ export default function AgentDetail() {
             <div className="flex gap-2 p-3 mb-3 bg-amber-50 border border-amber-200 rounded-lg text-sm text-amber-800">
               <AlertTriangle className="w-4 h-4 flex-shrink-0 mt-0.5 text-amber-600" />
               <div>
-                None of these {executions.length} executions matched a policy — this agent runs
+                None of these {executions.length} executions matched a policy, so this agent runs
                 with no enforcement rules.
                 <span className="block text-xs text-amber-600 mt-0.5">
                   Use the Policies tab above to block or require approval for risky actions.
@@ -2606,11 +2850,11 @@ export default function AgentDetail() {
 
       {/* ── Tab: Chains ── */}
       {activeTab === 'chains' && (
-        <div className="bg-white border border-gray-200 rounded-xl shadow-sm p-6 mb-6">
+        <div className="bg-white rounded-xl p-6 mb-6">
           <div className="flex items-center justify-between mb-4 flex-wrap gap-2">
             <h2 className="font-semibold text-gray-800 flex items-center gap-1.5">
               Dangerous Chains ({chains.length})
-              <Tooltip text="Multi-step sequences where two or more of this agent's capabilities combine to create elevated risk — e.g. accessing customer PII then emailing it externally.">
+              <Tooltip text="Multi-step sequences where two or more of this agent's capabilities combine to create elevated risk. For example, reading customer data and then emailing it outside your org.">
                 <span className="inline-flex items-center justify-center w-3.5 h-3.5 text-xs bg-gray-200 text-gray-600 rounded-full cursor-help">
                   ?
                 </span>
@@ -2662,7 +2906,7 @@ export default function AgentDetail() {
                         <span
                           className="text-xs px-1.5 py-0.5 rounded font-medium"
                           style={{ background: '#dcfce7', color: '#15803d' }}
-                          title="Confirmed in a sandbox run — data flowed between the steps."
+                          title="Confirmed in a sandbox run. Data actually flowed between the steps."
                         >
                           Demonstrated
                         </span>
@@ -2789,9 +3033,12 @@ export default function AgentDetail() {
         </div>
       )}
 
-      {/* ── Recommendations (always visible below tabs) ── */}
+      </div>
+
+      {/* ── Recommendations rail ── */}
+      <div className="lg:col-span-4 min-w-0">
       {visibleRecs.length > 0 && (
-        <div className="bg-white border border-gray-200 rounded-xl shadow-sm p-6 mb-6">
+        <div className="bg-white rounded-xl p-6 mb-6">
           <div className="flex items-center justify-between mb-4 flex-wrap gap-2">
             <h2 className="font-semibold text-gray-800 flex items-center gap-1.5">
               Recommendations ({visibleRecs.length})
@@ -2814,93 +3061,20 @@ export default function AgentDetail() {
                   </span>
                 )}
               </div>
-              <div className="apply-recs-wrapper relative flex items-center gap-2">
-                <button
-                  style={{ background: 'var(--color-cta)', color: 'var(--text-inverse)', borderRadius: 'var(--radius-full)', border: 'none', padding: '7px 18px', fontWeight: 600, fontSize: 13, fontFamily: 'inherit', cursor: applyingRecs ? 'not-allowed' : 'pointer', opacity: applyingRecs ? 0.7 : 1 }}
-                  className="hover:opacity-80 transition-opacity"
-                  disabled={applyingRecs}
-                  onClick={() => handleApplyAll(visibleRecs, policies, agent.tools)}
-                >
-                  {applyingRecs ? 'Applying…' : 'Apply All'}
-                </button>
-                <button
-                  style={{ background: 'transparent', border: '1px solid var(--border-strong)', color: 'var(--text-primary)', borderRadius: 'var(--radius-full)', padding: '7px 14px', fontSize: 13, fontFamily: 'inherit', cursor: 'pointer' }}
-                  className="flex items-center gap-1 hover:opacity-70 transition-opacity"
-                  onClick={() => {
-                    // Open with nothing pre-checked — the user opts in per rec
-                    // (pre-checking read as "already applied/approved"). "Select
-                    // all" below is available if they want everything.
-                    if (!showRecsMenu) setSelectedRecs(new Set())
-                    setShowRecsMenu((v) => !v)
-                  }}
-                >
-                  Choose which ones
-                  <ChevronDown className={`w-3.5 h-3.5 transition-transform ${showRecsMenu ? 'rotate-180' : ''}`} />
-                </button>
-                {showRecsMenu && (
-                  <div className="absolute right-0 top-full mt-1 w-72 bg-white border border-gray-200 rounded-xl shadow-lg z-20">
-                    <div className="flex items-center justify-between px-3 py-2 border-b border-gray-100">
-                      <span className="text-xs font-medium text-gray-600">Select to apply</span>
-                      <button
-                        className="text-xs text-gray-700 hover:underline"
-                        style={{ background: 'none', border: 'none', cursor: 'pointer', padding: 0 }}
-                        onClick={() =>
-                          setSelectedRecs(
-                            selectedRecs.size === visibleRecs.length
-                              ? new Set()
-                              : new Set(visibleRecs.map(({ i }) => i))
-                          )
-                        }
-                      >
-                        {selectedRecs.size === visibleRecs.length ? 'Deselect all' : 'Select all'}
-                      </button>
-                    </div>
-                    <div className="max-h-52 overflow-y-auto">
-                      {visibleRecs.map(({ r, i }) => {
-                        const sev = SEV_STYLE[r.severity] || SEV_STYLE['high']
-                        const checked = selectedRecs.has(i)
-                        return (
-                          <label key={i} className="flex items-center gap-2 px-3 py-2 hover:bg-gray-50 cursor-pointer">
-                            <input
-                              type="checkbox"
-                              className="rounded"
-                              checked={checked}
-                              onChange={() => {
-                                const next = new Set(selectedRecs)
-                                if (checked) next.delete(i)
-                                else next.add(i)
-                                setSelectedRecs(next)
-                              }}
-                            />
-                            <span
-                              className="text-xs px-1.5 py-0.5 rounded font-medium capitalize flex-shrink-0"
-                              style={{ background: sev.bg, color: sev.color }}
-                            >
-                              {r.severity}
-                            </span>
-                            <span className="text-xs text-gray-700 flex-1">{r.title}</span>
-                          </label>
-                        )
-                      })}
-                    </div>
-                    <div className="flex gap-2 px-3 py-2 border-t border-gray-100">
-                      <button
-                        style={{ background: 'var(--color-cta)', color: 'var(--text-inverse)', borderRadius: 'var(--radius-full)', border: 'none', padding: '6px 14px', fontWeight: 600, fontSize: 12, flex: 1, fontFamily: 'inherit', cursor: 'pointer' }}
-                        className="hover:opacity-80 transition-opacity disabled:opacity-50"
-                        disabled={applyingRecs || selectedRecs.size === 0}
-                        onClick={() => handleApplySelected(visibleRecs, policies, agent.tools)}
-                      >
-                        {applyingRecs ? 'Applying…' : `Apply ${selectedRecs.size} selected`}
-                      </button>
-                      <button
-                        style={{ background: 'transparent', border: '1px solid var(--border-strong)', color: 'var(--text-primary)', borderRadius: 'var(--radius-full)', padding: '6px 12px', fontSize: 12, fontFamily: 'inherit', cursor: 'pointer' }}
-                        className="hover:opacity-70 transition-opacity"
-                        onClick={() => setShowRecsMenu(false)}
-                      >
-                        Cancel
-                      </button>
-                    </div>
-                  </div>
+              <div className="flex items-center gap-2">
+                {selectedRecs.size > 0 ? (
+                  <>
+                    <button className="btn btn--primary hover:opacity-80 transition-opacity disabled:opacity-50" disabled={applyingRecs} onClick={() => handleApplySelected(visibleRecs, policies, agent.tools)} >
+                      {applyingRecs ? 'Applying…' : `Apply ${selectedRecs.size} selected`}
+                    </button>
+                    <button className="btn btn--secondary hover:opacity-70 transition-opacity" onClick={() => setSelectedRecs(new Set())} >
+                      Clear
+                    </button>
+                  </>
+                ) : (
+                  <button className="btn btn--primary hover:opacity-80 transition-opacity" disabled={applyingRecs} onClick={() => handleApplyAll(visibleRecs, policies, agent.tools)} >
+                    {applyingRecs ? 'Applying…' : 'Apply all'}
+                  </button>
                 )}
               </div>
             </div>
@@ -2909,31 +3083,49 @@ export default function AgentDetail() {
           <div className="space-y-2">
             {visibleRecs.map(({ r, i }) => {
               const sev = SEV_STYLE[r.severity] || SEV_STYLE['high']
+              // Title only by default; the explanation opens on click.
               return (
-                <div
+                <details
                   key={i}
-                  className="p-3 border border-gray-100 rounded-lg"
+                  className="group border border-gray-100 rounded-lg"
                   style={{ borderLeftWidth: 3, borderLeftColor: sev.color }}
                 >
-                  <div className="flex items-center gap-2 mb-1">
+                  <summary className="flex items-center gap-2 p-3 cursor-pointer select-none list-none [&::-webkit-details-marker]:hidden">
+                    <input
+                      type="checkbox"
+                      className="rounded flex-shrink-0 cursor-pointer"
+                      aria-label={`Select: ${r.title}`}
+                      checked={selectedRecs.has(i)}
+                      onClick={(e) => e.stopPropagation()}
+                      onChange={() => {
+                        const next = new Set(selectedRecs)
+                        if (next.has(i)) next.delete(i)
+                        else next.add(i)
+                        setSelectedRecs(next)
+                      }}
+                    />
                     <span
-                      className="text-xs px-1.5 py-0.5 rounded font-medium capitalize"
+                      className="text-xs px-1.5 py-0.5 rounded font-medium capitalize flex-shrink-0"
                       style={{ background: sev.bg, color: sev.color }}
                     >
                       {r.severity}
                     </span>
-                    <strong className="text-sm text-gray-800">{r.title}</strong>
-                  </div>
-                  <p className="text-xs text-gray-500">{formatDescription(r.description)}</p>
-                </div>
+                    <strong className="text-sm text-gray-800 flex-1 min-w-0">{r.title}</strong>
+                    <ChevronDown className="w-4 h-4 text-gray-400 flex-shrink-0 transition-transform group-open:rotate-180" />
+                  </summary>
+                  <p className="text-xs text-gray-500 px-3 pb-3 -mt-1">{formatDescription(r.description)}</p>
+                </details>
               )
             })}
           </div>
         </div>
       )}
 
+      </div>
+      </div>
+
       {/* ── Integration Guide ── */}
-      <div className="bg-white border border-gray-200 rounded-xl shadow-sm mb-4 overflow-hidden">
+      <div className="bg-white rounded-xl mb-4 overflow-hidden">
         <button
           className="w-full flex items-center justify-between px-5 py-4 text-sm text-gray-900 hover:bg-gray-50 transition-colors"
           onClick={() => setShowIntegration((v) => !v)}
@@ -2951,7 +3143,7 @@ export default function AgentDetail() {
               <code className="px-1.5 py-0.5 bg-gray-100 rounded text-xs font-mono">
                 POST /api/enforce
               </code>{' '}
-              before every tool action this agent takes. Use the agent ID below — Arceo checks
+              before every tool action this agent takes. Use the agent ID below, and Arceo checks
               your policies and returns a decision in &lt;10ms.
             </p>
             <div className="flex items-center gap-3 p-2.5 bg-gray-50 border border-gray-200 rounded-lg mb-3">

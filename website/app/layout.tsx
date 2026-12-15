@@ -1,28 +1,43 @@
 import type { Metadata } from "next";
-import { Poppins } from "next/font/google";
+import { Inter, JetBrains_Mono } from "next/font/google";
 import "./globals.css";
+import { SITE_URL, SITE_NAME, SITE_TAGLINE, SITE_DESCRIPTION } from "@/lib/site";
 
-const poppins = Poppins({
-  subsets: ["latin"],
-  variable: "--font-poppins",
-  display: "swap",
-  weight: ["400", "500", "600", "700", "800"],
-});
+/* Inter is the product's face, so the site uses it too. JetBrains Mono is
+   only for real code blocks. */
+const inter = Inter({ subsets: ["latin"], variable: "--font-inter", display: "swap" });
+const code = JetBrains_Mono({ subsets: ["latin"], variable: "--font-code", display: "swap", weight: ["400", "500"] });
+
+const TITLE = `${SITE_NAME} · ${SITE_TAGLINE}`;
 
 export const metadata: Metadata = {
-  title: "Arceo · Cost and risk forecasting for AI agents",
-  description: "Arceo tells you what your AI agent will cost to run, and what happens if it goes wrong, before you put it in production. One report your finance team can read. Works with Anthropic, OpenAI, MCP, and GitHub.",
-  openGraph: {
-    title: "Arceo · Cost and risk forecasting for AI agents",
-    description: "Know what an agent costs to run and what it could break, before it goes live. One report your finance team can read.",
-    type: "website",
-  },
+  metadataBase: new URL(SITE_URL),
+  title: { default: TITLE, template: `%s · ${SITE_NAME}` },
+  description: SITE_DESCRIPTION,
+  applicationName: SITE_NAME,
+  alternates: { canonical: "/" },
+  openGraph: { title: TITLE, description: SITE_DESCRIPTION, url: SITE_URL, siteName: SITE_NAME, type: "website", locale: "en_US" },
+  twitter: { card: "summary_large_image", title: TITLE, description: SITE_DESCRIPTION },
+  robots: { index: true, follow: true, googleBot: { index: true, follow: true, "max-image-preview": "large" } },
+};
+
+const JSON_LD = {
+  "@context": "https://schema.org",
+  "@type": "SoftwareApplication",
+  name: SITE_NAME,
+  applicationCategory: "BusinessApplication",
+  operatingSystem: "Web",
+  url: SITE_URL,
+  description: SITE_DESCRIPTION,
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="en" className={poppins.variable}>
-      <body>{children}</body>
+    <html lang="en" className={`${inter.variable} ${code.variable}`}>
+      <body className="flex min-h-svh flex-col">
+        {children}
+        <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(JSON_LD) }} />
+      </body>
     </html>
   );
 }

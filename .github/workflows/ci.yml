@@ -11,6 +11,11 @@ on:
   pull_request:
     branches: [dev, Prod]
 
+# MED-013: least privilege — the default GITHUB_TOKEN is repo-wide write unless
+# scoped here. CI only reads the code, so grant read-only.
+permissions:
+  contents: read
+
 jobs:
   backend:
     runs-on: ubuntu-latest
@@ -50,15 +55,16 @@ jobs:
       REDIS_URL: redis://localhost:6379/15
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@eef61447b9ff4aafe5dcd4e0bbf5d482be7e7871  # v4.2.1
       - name: Set up Python 3.11
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@f677139bbe7f9c59b41e40162b753c062f5d49a3  # v5.2.0
         with:
           python-version: '3.11'
           cache: pip
-          cache-dependency-path: backend/requirements*.txt
+          cache-dependency-path: backend/requirements*.lock
       - name: Install dependencies
-        run: pip install -r requirements-dev.txt
+        # Hash-pinned install (MED-012): reproducible + integrity-verified.
+        run: pip install --require-hashes -r requirements-dev.lock
       - name: Run tests
         run: python -m pytest tests/ -q
       # Vendor prices drift; each model row carries verified_on + source_url.
@@ -81,9 +87,9 @@ jobs:
         working-directory: frontend
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@eef61447b9ff4aafe5dcd4e0bbf5d482be7e7871  # v4.2.1
       - name: Set up Node 22
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@cdca7365b2dadb8aad0a33bc7601856ffabcc48e  # v4.3.0
         with:
           node-version: '22'
           cache: npm
@@ -94,3 +100,39 @@ jobs:
         run: npx tsc --noEmit
       - name: Build
         run: npm run build
+
+  # Advisory dependency-vulnerability scan (the report noted no such step existed).
+  # Non-blocking for now: pip-audit (backend lock) + npm audit (frontend lock)
+  # surface CVEs as annotations without failing unrelated PRs. Flip the
+  # continue-on-error flags off to make it a hard gate once the tree is clean.
+  security-scan:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@eef61447b9ff4aafe5dcd4e0bbf5d482be7e7871  # v4.2.1
+      - name: Set up Python 3.11
+        uses: actions/setup-python@f677139bbe7f9c59b41e40162b753c062f5d49a3  # v5.2.0
+        with:
+          python-version: '3.11'
+      - name: pip-audit (backend deps)
+        continue-on-error: true
+        working-directory: backend
+        run: |
+          # Version-pinned for the same reason MED-018 pinned the customer action:
+          # an unpinned install runs whatever the index serves at that moment. This
+          # one is Arceo's own CI rather than a customer's, so the blast radius is
+          # smaller — but it sits directly above a --require-hashes install, and the
+          # inconsistency was the gap, not the risk level.
+          # Pinned to the current release (verified on PyPI 2026-07-30), not an
+          # older "safe" one: this tool's job is knowing about recent CVEs, so the
+          # pin should be refreshed forward, never left to rot.
+          pip install pip-audit==2.10.1
+          pip-audit -r requirements.lock
+      - name: Set up Node 22
+        uses: actions/setup-node@cdca7365b2dadb8aad0a33bc7601856ffabcc48e  # v4.3.0
+        with:
+          node-version: '22'
+      - name: npm audit (frontend deps)
+        continue-on-error: true
+        working-directory: frontend
+        run: npm audit --audit-level=high

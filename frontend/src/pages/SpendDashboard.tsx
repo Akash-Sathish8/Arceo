@@ -8,11 +8,12 @@
  * brain/Signals/Cost calculation methodology.md
  */
 
-import { useCallback, useEffect, useMemo, useState } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { Link } from "react-router-dom"
 import {
   FileText, Banknote, X, Download,
   Headset, Terminal, BarChart2, Settings2, Bot,
+  Calendar, TrendingUp, ShieldCheck, Search, ChevronRight, ListTree, Gauge,
 } from "lucide-react"
 import type { LucideIcon } from "lucide-react"
 import { lazy, Suspense } from "react"
@@ -23,6 +24,8 @@ import type { MockSpend } from "@/lib/mockSpend"
 import { fetchBatchSpendForecasts } from "@/lib/spendApi"
 import InvoiceReconciliationPanel from "@/components/InvoiceReconciliation"
 import { pluralize } from "@/lib/strings"
+import { formatMoney } from "@/lib/format"
+import { currentOrgName } from "@/lib/orgName"
 import { type FleetReportData } from "@/components/FleetCFOReport"
 
 // @react-pdf/renderer (~1MB) loads only when a user opens the fleet export.
@@ -86,7 +89,7 @@ function StatCard({ label, value, delta, deltaTone: tone = "var(--text-muted)" }
   return (
     <div className="panel-card" style={{ padding: 16 }}>
       <div className="text-[11px] font-bold text-gray-400 uppercase tracking-wider">{label}</div>
-      <div className="text-2xl font-bold tabular-nums mt-1 tracking-tight">{value}</div>
+      <div className="text-2xl font-bold tabular-nums mt-1 tracking-tight mono">{value}</div>
       {delta && <div className="text-[11px] mt-1" style={{ color: tone }}>{delta}</div>}
     </div>
   )
@@ -109,6 +112,7 @@ export default function SpendDashboard() {
   const [loadedAt, setLoadedAt] = useState<string | null>(null)
   const [loadError, setLoadError] = useState<string | null>(null)
   const [showMethodology, setShowMethodology] = useState(false)
+  const [pickerOpen, setPickerOpen] = useState(false)
 
   const load = useCallback(() => {
     setLoading(true)
@@ -152,6 +156,12 @@ export default function SpendDashboard() {
   const totalSpend = withForecast.reduce((s, r) => s + (r.forecast?.point ?? 0), 0)
   // vs-last-month is only meaningful for agents that actually have a ~30-day-old
   // snapshot. Until any do, hide the comparison rather than show an ambiguous 0%.
+  // Agents whose forecast is still built from archetype defaults. A sandbox
+  // calibration is the only thing that moves this tier — live traffic moves
+  // LOW straight past it — so these are exactly the agents worth queueing.
+  const lowConfidence = fleet.filter((r) => r.forecast?.confidence === "low")
+  const lowConfidenceSpend = lowConfidence.reduce((s, r) => s + (r.forecast?.point ?? 0), 0)
+
   const comparable = withForecast.filter((r) => r.forecast?.vsLastMonthAvailable)
   const comparableSpend = comparable.reduce((s, r) => s + (r.forecast?.point ?? 0), 0)
   const hasComparison = comparable.length > 0
@@ -174,30 +184,50 @@ export default function SpendDashboard() {
     { label: "Infrastructure", amount: infraTotal, pct: pctOf(infraTotal), color: "var(--text-secondary)" },
   ]
 
-  // By model — group by each agent's primary model, sum its LLM-token spend.
-  // An agent that only reports a `point` total without a model lands in
-  // "Unspecified" so we don't silently double-count.
+  // By model — split each agent's LLM-token spend across the models it ACTUALLY
+  // ran, using the observed cost shares from its captured calls. An agent
+  // declares one model but a real one may route across several; attributing its
+  // whole spend to the declared model overstated that model and hid the others,
+  // and this figure also feeds the fleet CFO PDF. Agents with nothing captured
+  // fall back to their declared model, and an agent reporting no model at all
+  // lands in "Unspecified" so we never silently double-count.
+  // A model name is not a risk level. This map used to paint Opus with
+  // --severity-critical and gpt-4o-mini with --severity-high, so the spend
+  // chart read as if the expensive model were the dangerous one. Peers now take
+  // the categorical series ramp, which carries no severity meaning at all.
   const MODEL_COLORS: Record<string, string> = {
-    "claude-opus-4-8":   "var(--severity-critical)",
-    "claude-sonnet-4-6": "var(--chart-tokens)",
-    "claude-haiku-4-5":  "var(--chart-tools)",
-    "gpt-4o":            "var(--severity-safe)",
-    "gpt-4o-mini":       "var(--severity-high)",
-    "gpt-5":             "var(--severity-medium)",
+    "claude-opus-4-8":   "var(--series-1)",
+    "claude-sonnet-4-6": "var(--series-2)",
+    "claude-haiku-4-5":  "var(--series-3)",
+    "gpt-4o":            "var(--series-4)",
+    "gpt-4o-mini":       "var(--series-5)",
+    "gpt-5":             "var(--series-6)",
   }
   const byModelMap = new Map<string, number>()
   for (const r of withForecast) {
-    const key = r.forecast?.model ?? "Unspecified"
-    byModelMap.set(key, (byModelMap.get(key) ?? 0) + (r.forecast?.tokensUsd ?? 0))
+    const spend = r.forecast?.tokensUsd ?? 0
+    const observed = r.forecast?.coverage?.observedModels ?? []
+    if (observed.length > 0) {
+      for (const om of observed) {
+        byModelMap.set(om.model, (byModelMap.get(om.model) ?? 0) + spend * om.costShare)
+      }
+    } else {
+      const key = r.forecast?.model ?? "Unspecified"
+      byModelMap.set(key, (byModelMap.get(key) ?? 0) + spend)
+    }
   }
   const byModel = Array.from(byModelMap.entries())
     .map(([name, amount]) => ({
       name,
       amount,
       pctOfLlm: llmTotal > 0 ? Math.round((amount / llmTotal) * 100) : 0,
-      color: MODEL_COLORS[name] ?? "var(--text-muted)",
+      color: MODEL_COLORS[name] ?? null,
     }))
     .sort((a, b) => b.amount - a.amount)
+    // Any model the map doesn't name takes the next series colour rather than
+    // dropping to grey. The map only covers the models we happened to list, so
+    // a real fleet on anything else rendered its whole breakdown in muted grey.
+    .map((row, i) => ({ ...row, color: row.color ?? SERIES[i % SERIES.length] }))
 
   const sortedFleet = [...withForecast].sort(
     (a, b) => (b.forecast?.point ?? 0) - (a.forecast?.point ?? 0),
@@ -229,8 +259,20 @@ export default function SpendDashboard() {
     ? `−${Math.max(0, Math.round((1 - fleetLow / totalSpend) * 100))}% / +${Math.max(0, Math.round((fleetHigh / totalSpend - 1) * 100))}%`
     : "n/a"
 
+  // Per-agent confidence tier counts for the PDF's band sentence — it used to
+  // assert "medium-confidence" regardless of the actual mix.
+  const tierMix = withForecast.reduce(
+    (acc, r) => {
+      const tier = r.forecast?.confidence
+      if (tier === "high" || tier === "medium" || tier === "low") acc[tier] += 1
+      return acc
+    },
+    { high: 0, medium: 0, low: 0 },
+  )
+
   const fleetReportData: FleetReportData = {
-    org: "your organization",
+    org: currentOrgName(),
+    tierMix,
     dateString: new Date().toLocaleDateString("en-US", { year: "numeric", month: "long", day: "numeric" }),
     agentCount: withForecast.length,
     uncalibrated: noForecast.length,
@@ -249,258 +291,529 @@ export default function SpendDashboard() {
     })),
   }
 
+  // Fleet-wide tool spend: every agent's priced tool calls, merged by
+  // tool.action and attributed to the agent that runs it.
+  const topToolActions = (() => {
+    const rows: { key: string; tool: string; agent: string; calls: number; costPer: number; monthly: number }[] = []
+    for (const r of withForecast) {
+      for (const t of r.forecast?.topTools ?? []) {
+        rows.push({
+          key: `${r.id}:${t.tool}`,
+          tool: t.tool,
+          agent: r.name,
+          calls: t.callsPerMonth,
+          costPer: t.costPer,
+          monthly: t.monthly,
+        })
+      }
+    }
+    return rows.sort((a, b) => b.monthly - a.monthly)
+  })()
+  const shownToolActions = topToolActions.slice(0, 6)
+
+  const confidenceLabel = withForecast.length === 0
+    ? "Not enough data"
+    : withForecast.every((r) => r.forecast?.confidence === "high")
+      ? "High confidence"
+      : withForecast.some((r) => r.forecast?.confidence === "high")
+        ? "Mixed confidence"
+        : "Building confidence"
+
   return (
-    <div className="min-h-screen p-8" style={{ background: "var(--bg-page)" }}>
-      <h1 className="text-2xl font-bold tracking-tight">AI Spend</h1>
-      <p className="text-sm text-gray-600 mt-1">
-        {loading
-          ? "Loading fleet…"
-          : loadError
-            ? "Couldn't load the fleet."
-            : agents.length === 0
-            ? "No agents connected yet."
-            : `Fleet-wide forecast across ${withForecast.length} ${pluralize(withForecast.length, "agent")}${noForecast.length > 0 ? ` · ${noForecast.length} more need sandbox runs` : ""}`}
-      </p>
-      {!loading && agents.length > 0 && (
-        <div className="flex items-center gap-3 text-xs text-gray-500 mt-2 relative">
-          {loadedAt && <span>Updated {timeAgo(loadedAt)}</span>}
-          {loadedAt && <span className="text-gray-300">·</span>}
+    <div className="px-container-padding py-stack-gap w-full flex flex-col gap-stack-gap">
+      {/* ── Header ── */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div>
+          <h1 className="font-page-title text-page-title text-neutral-primary m-0">Spending</h1>
+          <p className="font-meta text-meta text-neutral-secondary m-0 mt-1">
+            What your AI tools are expected to cost this month, and where the money goes.
+          </p>
+        </div>
+        <div className="flex items-center gap-3">
+          <span className="flex items-center gap-2 bg-neutral-sunken px-3 py-2 rounded-lg border border-neutral-border">
+            <Calendar size={18} className="text-neutral-secondary" />
+            <span className="font-monospace-label text-monospace-label text-neutral-primary">Current forecast</span>
+          </span>
           <button
             type="button"
-            onClick={() => setShowMethodology((v) => !v)}
-            className="font-medium bg-transparent border-0 p-0 cursor-pointer hover:underline"
-            style={{ color: "var(--text-link)" }}
+            onClick={() => setPickerOpen(true)}
+            className="btn btn--secondary"
           >
-            How this is calculated
+            <ListTree size={18} />
+            View agent forecasts
           </button>
-          {showMethodology && (
-            <>
-              <div className="fixed inset-0 z-40" onClick={() => setShowMethodology(false)} />
-              <div
-                className="absolute top-full mt-3 left-0 w-[460px] rounded-xl border p-5 z-50 text-left"
-                style={{ background: "var(--bg-card)", borderColor: "var(--border)", boxShadow: "var(--shadow-lg)" }}
-              >
-                <div className="flex items-start justify-between mb-3">
-                  <h4 className="text-sm font-bold text-gray-900">How this fleet forecast is calculated</h4>
-                  <button
-                    type="button"
-                    onClick={() => setShowMethodology(false)}
-                    className="text-gray-400 hover:text-gray-600 -mt-1 -mr-1 bg-transparent border-0 cursor-pointer"
-                    aria-label="Close"
-                  >
-                    <X size={16} />
-                  </button>
-                </div>
-                <div className="space-y-4 text-xs text-gray-700 leading-relaxed">
-                  <div>
-                    <div className="text-[10px] font-bold uppercase tracking-wider text-gray-500 mb-1">Per-agent forecast</div>
-                    <p>Each agent's monthly cost = (input + output tokens × model price) + tool API charges + compute. Volume comes from sandbox runs and live trace ingest, multiplied by ~30 days/month.</p>
-                  </div>
-                  <div>
-                    <div className="text-[10px] font-bold uppercase tracking-wider text-gray-500 mb-1">Fleet rollup</div>
-                    <p>Per-category dollars (LLM tokens / Tool APIs / Compute) are summed across every agent with a live forecast — no estimation. The By-model panel groups those agents by their primary model.</p>
-                  </div>
-                  <div>
-                    <div className="text-[10px] font-bold uppercase tracking-wider text-gray-500 mb-1">Confidence band</div>
-                    <p>The band is aggregated from each agent's own confidence tier — wider for low-confidence agents (few or no live traces), tighter for those with production data — so it is asymmetric: the low and high ends are summed across the fleet rather than a fixed ±%. Connect production traces and accumulate 30+ days of live data to tighten it.</p>
-                  </div>
-                  <div>
-                    <div className="text-[10px] font-bold uppercase tracking-wider text-gray-500 mb-1">Agents not forecasted</div>
-                    <p>An agent shows up under "need sandbox runs" until at least one simulation has executed against it. The fleet total doesn't extrapolate over those agents — it reports only what's calibrated.</p>
-                  </div>
-                </div>
-              </div>
-            </>
-          )}
+          <button
+            type="button"
+            onClick={handleExportCsv}
+            className="btn btn--primary"
+          >
+            <Download size={16} />
+            Export Report
+          </button>
         </div>
-      )}
+      </div>
 
-      {!loading && loadError && (
-        <div className="mt-6"><ErrorState message={loadError} onRetry={load} /></div>
-      )}
-
-      {!loading && !loadError && agents.length === 0 && (
-        <div className="panel-card mt-6 text-center" style={{ padding: 40 }}>
-          <Banknote className="mx-auto mb-3 text-gray-400" size={32} />
-          <div className="text-gray-900 font-semibold">No connected agents to forecast yet</div>
-          <p className="text-sm text-gray-500 mt-2 max-w-md mx-auto">
-            Upload an agent file or connect an MCP server, then run a simulation to generate a spend forecast.
+      {loadError && agents.length === 0 ? (
+        <ErrorState message={loadError} onRetry={load} />
+      ) : loading ? (
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+          {[0, 1, 2, 3].map((k) => <div key={k} className="skeleton" style={{ height: 132 }} />)}
+        </div>
+      ) : agents.length === 0 ? (
+        <div className="bg-white p-10 rounded-xl border border-neutral-border text-center">
+          <p className="font-body text-body text-neutral-secondary m-0">
+            No agents connected yet. <Link to="/agents" style={{ color: "var(--text-link)" }}>Connect one</Link> to start forecasting.
           </p>
-          <Link to="/" className="inline-block mt-4 text-sm px-4 py-2 rounded-lg bg-gray-900 text-white font-medium">
-            Connect your first agent
+        </div>
+      ) : (
+      <>
+      {/* ── Hero metrics ── */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        <KpiCard label="Expected this month" Icon={Banknote}>
+          <div className="font-monospace-data text-display text-neutral-primary">
+            {formatMoney(totalSpend)}<span className="text-neutral-secondary text-body font-normal"> /mo</span>
+          </div>
+          <div className="flex items-center gap-1.5 mt-1">
+            {hasComparison ? (
+              <>
+                <span
+                  className="text-xs font-monospace-label px-2 py-0.5 rounded font-semibold"
+                  style={
+                    weightedDelta >= 0
+                      ? { background: "var(--caution-bg)", color: "var(--on-caution)" }
+                      : { background: "var(--aqua-soft)", color: "var(--aqua-deep)" }
+                  }
+                >
+                  {weightedDelta >= 0 ? "+" : ""}{weightedDelta}%
+                </span>
+                <span className="font-meta text-meta text-neutral-secondary">vs last month</span>
+              </>
+            ) : (
+              <span className="font-meta text-meta text-neutral-secondary">No prior month to compare yet</span>
+            )}
+          </div>
+        </KpiCard>
+
+        <KpiCard label="Expected this year" Icon={TrendingUp}>
+          <div className="font-monospace-data text-display text-neutral-primary">{formatMoney(annualRunRate)}</div>
+          <div className="flex items-center gap-1.5 mt-1">
+            <span className="font-monospace-label text-xs" style={{ color: "var(--aqua-deep)" }}>
+              At the current monthly forecast
+            </span>
+          </div>
+        </KpiCard>
+
+        <KpiCard label="AI tools" Icon={Bot}>
+          <div className="font-monospace-data text-display text-neutral-primary">
+            {withForecast.length} <span className="text-neutral-secondary text-body font-normal">
+              {pluralize(withForecast.length, "agent")}
+            </span>
+          </div>
+          <div className="flex items-center gap-1.5 mt-1">
+            <span className="font-meta text-meta text-neutral-secondary">
+              {noForecast.length > 0 ? `${noForecast.length} more need sandbox runs` : "All agents forecast"}
+            </span>
+          </div>
+        </KpiCard>
+
+        <KpiCard label="How sure we are" Icon={ShieldCheck} iconColor="var(--aqua-deep)">
+          <div className="flex items-center justify-between gap-3">
+            <div>
+              <div className="font-card-title text-card-title text-neutral-primary">{confidenceLabel}</div>
+              <div className="font-meta text-meta text-neutral-secondary mt-1">Band {fleetBandLabel}</div>
+            </div>
+            <span
+              className="font-monospace-label px-3 py-1 rounded-full text-xs font-semibold"
+              style={{ background: "var(--aqua-soft)", color: "var(--aqua-deep)", border: "1px solid var(--aqua-line)" }}
+            >
+              {withForecast.length}/{agents.length}
+            </span>
+          </div>
+        </KpiCard>
+      </div>
+
+      {/* ── Calibration prompt ──
+          Only shown when there is something to fix. It states the money at
+          stake rather than the agent count alone: "2 agents" is a chore,
+          "$835/mo resting on defaults" is a reason. */}
+      {lowConfidence.length > 0 && (
+        <div
+          className="rounded-xl border p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
+          style={{ background: "var(--caution-bg)", borderColor: "var(--caution-line)" }}
+        >
+          <div className="min-w-0">
+            <div className="flex items-center gap-2">
+              <Gauge size={16} style={{ color: "var(--on-caution)" }} />
+              <span className="font-eyebrow text-eyebrow uppercase tracking-widest" style={{ color: "var(--on-caution)" }}>
+                Forecast built from defaults
+              </span>
+            </div>
+            <p className="font-body text-body m-0 mt-2" style={{ color: "var(--on-caution)" }}>
+              {lowConfidence.length} {pluralize(lowConfidence.length, "agent")}, worth{" "}
+              <strong className="font-monospace-data">{formatMoney(lowConfidenceSpend)}/mo</strong> of the
+              fleet total, {lowConfidence.length === 1 ? "is" : "are"} forecast from capabilities
+              alone, with no measurement behind the number.
+            </p>
+            <p className="font-meta text-meta m-0 mt-1" style={{ color: "var(--on-caution)", opacity: 0.8 }}>
+              A calibration run measures each agent&rsquo;s turns and tokens and lifts it to medium
+              confidence (about &plusmn;28%).
+            </p>
+          </div>
+          <Link
+            to={`/sandbox?purpose=calibrate&agents=${lowConfidence.map((r) => r.id).join(",")}`}
+            className="btn btn--primary shrink-0"
+          >
+            <Gauge size={16} strokeWidth={1.9} />
+            Queue {lowConfidence.length} calibration {pluralize(lowConfidence.length, "run")}
           </Link>
         </div>
       )}
 
-      {!loading && agents.length > 0 && (
-        <>
-          <div className="grid grid-cols-3 gap-4 mt-6 mb-6">
-            <div className="col-span-2">
-              <AnchorStat
-                label="This month (est.)"
-                value={`$${totalSpend.toLocaleString()}`}
-                delta={hasComparison
-                  ? `${weightedDelta > 0 ? "↑ +" : weightedDelta < 0 ? "↓ " : "— "}${weightedDelta !== 0 ? Math.abs(weightedDelta) + "% vs last month" : "flat vs last month"}`
-                  : "baseline building"}
-                deltaTone={hasComparison ? deltaTone(weightedDelta) : undefined}
-              />
-            </div>
-            <div className="flex flex-col gap-3">
-              <StatCard
-                label="Annual run rate"
-                value={`$${annualRunRate.toLocaleString()}`}
-                delta={annualRunRate > 0 ? `~${withForecast.length} ${pluralize(withForecast.length, "agent")} active` : undefined}
-              />
-              <StatCard
-                label="Confidence band"
-                value={withForecast.length > 0 ? fleetBandLabel : "—"}
-                delta={withForecast.length > 0 ? `$${fleetLow.toLocaleString()} – $${fleetHigh.toLocaleString()}` : "needs more data"}
-              />
-              <StatCard
-                label="Agents forecasted"
-                value={`${withForecast.length} of ${fleet.length}`}
-                delta={noForecast.length > 0 ? `${noForecast.length} need sandbox runs` : "all calibrated"}
-                deltaTone={noForecast.length > 0 ? "var(--color-cta)" : "var(--severity-safe)"}
-              />
-            </div>
+      {/* ── Allocation + model split ── */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+        <BreakdownCard
+          eyebrow="By tool"
+          title="Spend by AI tool"
+          total={formatMoney(totalSpend) + " /mo"}
+          rows={sortedFleet.slice(0, 5).map((r, i) => ({
+            label: r.name,
+            amount: r.forecast?.point ?? 0,
+            pct: totalSpend > 0 ? Math.round(((r.forecast?.point ?? 0) / totalSpend) * 100) : 0,
+            color: AGENT_BAR_COLORS[i % AGENT_BAR_COLORS.length],
+          }))}
+          footNote={`${withForecast.length} ${pluralize(withForecast.length, "agent")} forecast`}
+          linkLabel="View fleet"
+          linkTo="/"
+        />
+        <BreakdownCard
+          eyebrow="By AI model"
+          title="Spend by AI model"
+          total={`${byModel.length} ${byModel.length === 1 ? "endpoint" : "endpoints"}`}
+          rows={byModel.slice(0, 5).map((m) => ({
+            label: m.name,
+            amount: m.amount,
+            pct: m.pctOfLlm,
+            color: m.color,
+          }))}
+          footNote="Token-weighted across captured calls"
+          linkLabel="Token metrics"
+          linkTo="/history"
+        />
+      </div>
+
+      {/* ── Fleet-wide tool actions ── */}
+      <div className="bg-white rounded-xl overflow-hidden">
+        <div className="p-6 border-b border-neutral-border flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div>
+            <span className="font-eyebrow text-eyebrow text-neutral-secondary uppercase">Granular telemetry</span>
+            <h2 className="font-card-title text-card-title text-neutral-primary m-0">What costs the most</h2>
           </div>
-
-          {compositionTotal > 0 && (
-            <div className="grid grid-cols-2 gap-6 mb-6">
-              <div className="panel-card" style={{ padding: 20 }}>
-                <h3 className="text-[13px] font-semibold">Composition (this month)</h3>
-                <p className="text-[11px] text-gray-400 mt-1 mb-4">Where the company's AI dollars are going.</p>
-                <div className="flex h-4 rounded overflow-hidden mb-3">
-                  {composition.map((c) => <div key={c.label} style={{ width: `${c.pct}%`, background: c.color }} />)}
-                </div>
-                <div className="space-y-2 text-xs">
-                  {composition.map((c) => (
-                    <div key={c.label} className="flex items-center gap-2">
-                      <span className="w-2 h-2 rounded-sm" style={{ background: c.color }} />
-                      {c.label}
-                      <span className="ml-auto text-gray-900 font-semibold tabular-nums">${c.amount.toLocaleString()} ({c.pct}%)</span>
-                    </div>
-                  ))}
-                </div>
-                <div className="text-[11px] text-gray-400 mt-4">{forecastSource}</div>
-              </div>
-
-              {byModel.length > 0 && (
-                <div className="panel-card" style={{ padding: 20 }}>
-                  <h3 className="text-[13px] font-semibold">By model</h3>
-                  <p className="text-[11px] text-gray-400 mt-1 mb-4">Which models are driving LLM spend.</p>
-                  <div className="space-y-2 text-xs">
-                    {byModel.map((mod) => (
-                      <div key={mod.name} className="flex items-center gap-2">
-                        <span className="w-2 h-2 rounded-sm" style={{ background: mod.color }} />
-                        {mod.name}
-                        <span className="ml-auto text-gray-900 font-semibold tabular-nums">${mod.amount.toLocaleString()} ({mod.pctOfLlm}% of LLM)</span>
-                      </div>
-                    ))}
-                  </div>
-                  <div className="text-[11px] text-gray-400 mt-4">{forecastSource}</div>
-                </div>
+          <div className="flex items-center gap-2">
+            <span className="font-meta text-meta text-neutral-secondary">Sort by:</span>
+            <span
+              className="font-monospace-label px-3 py-1 rounded"
+              style={{ color: "var(--accent)", background: "var(--accent-soft)", border: "1px solid var(--accent-line)" }}
+            >
+              Total spend (desc)
+            </span>
+          </div>
+        </div>
+        <div className="overflow-x-auto">
+          <table className="w-full text-left border-collapse">
+            <thead>
+              <tr className="bg-bar font-eyebrow text-eyebrow text-on-bar uppercase">
+                <th className="py-3 px-6">Tool &amp; action</th>
+                <th className="py-3 px-6">Agent</th>
+                <th className="py-3 px-6 text-right">Calls / mo</th>
+                <th className="py-3 px-6 text-right">$ / call</th>
+                <th className="py-3 px-6 text-right">Total $ / mo</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-neutral-border font-body text-body">
+              {shownToolActions.length === 0 && (
+                <tr>
+                  <td colSpan={5} className="py-6 px-6 text-center text-neutral-muted">
+                    No priced tool calls captured yet.
+                  </td>
+                </tr>
               )}
-            </div>
-          )}
-
-          {/* Invoice reconciliation — the accuracy claim checked against the
-              provider's actual bill. Org-level: an invoice covers an API key,
-              never one agent. */}
-          <InvoiceReconciliationPanel />
-
-          {sortedFleet.length > 0 && (
-            <div className="panel-card overflow-hidden" style={{ padding: 0 }}>
-              <table className="w-full text-sm">
-                <thead>
-                  <tr className="bg-gray-50 border-b border-gray-200 text-[11px] uppercase tracking-wider text-gray-400 font-bold">
-                    <th className="text-left px-4 py-3">Agent</th>
-                    <th className="text-left px-4 py-3">Risk</th>
-                    <th className="text-right px-4 py-3">Est. spend / mo</th>
-                    <th className="text-right px-4 py-3">% of fleet</th>
-                    <th className="text-right px-4 py-3">vs last month</th>
-                    <th className="text-right px-4 py-3">Annual</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {sortedFleet.map((a) => {
-                    const monthly = a.forecast?.point ?? 0
-                    const share = totalSpend > 0 ? Math.round((monthly / totalSpend) * 100) : 0
-                    const vsLast = a.forecast?.vsLastMonth ?? 0
-                    const delta = !a.forecast?.vsLastMonthAvailable
-                      ? "—"
-                      : vsLast > 0 ? `↑ +${vsLast}%` : vsLast < 0 ? `↓ ${vsLast}%` : "flat"
-                    return (
-                      <tr key={a.id} className="border-b border-gray-100 last:border-b-0">
-                        <td className="px-4 py-4">
-                          <Link to={`/agent/${a.id}/spend`} className="flex items-center gap-2 text-gray-900 hover:underline">
-                            <div className="w-6 h-6 rounded bg-gray-100 inline-flex items-center justify-center text-gray-600">
-                              <AgentGlyph agentType={a.agentType} />
-                            </div>
-                            {a.name}
-                          </Link>
-                        </td>
-                        <td className="px-4 py-4 tabular-nums">
-                          <span className="inline-block w-1.5 h-1.5 rounded-full mr-2 align-middle" style={{ background: a.riskTone }} />
-                          {a.risk}
-                        </td>
-                        <td className="px-4 py-4 text-right tabular-nums font-medium">${monthly.toLocaleString()}</td>
-                        <td className="px-4 py-4 text-right tabular-nums">{share}%</td>
-                        <td
-                          className="px-4 py-4 text-right tabular-nums"
-                          style={{ color: a.forecast?.vsLastMonthAvailable ? deltaTone(vsLast) : "var(--text-muted)" }}
-                          title={a.forecast?.vsLastMonthAvailable ? undefined : "Comparison appears after ~30 days of history"}
-                        >{delta}</td>
-                        <td className="px-4 py-4 text-right tabular-nums">${(monthly * 12).toLocaleString()}</td>
-                      </tr>
-                    )
-                  })}
-                </tbody>
-              </table>
-            </div>
-          )}
-
-          {noForecast.length > 0 && (
-            <div className="mt-4 bg-white border border-dashed border-gray-200 rounded-xl p-4">
-              <div className="text-[11px] font-bold text-gray-400 uppercase tracking-wider mb-2">
-                {noForecast.length} {pluralize(noForecast.length, "agent")} {pluralize(noForecast.length, "needs", "need")} a simulation
-              </div>
-              <div className="flex flex-wrap gap-2">
-                {noForecast.map((a) => (
-                  <Link
-                    key={a.id}
-                    to={`/sandbox?agent=${a.id}`}
-                    className="text-xs px-2 py-1 rounded-md bg-gray-50 border border-gray-200 text-gray-700 hover:bg-blue-50 hover:border-blue-200 hover:text-blue-700 transition-colors inline-flex items-center gap-2"
-                  >
-                    <AgentGlyph agentType={a.agentType} size={12} />
-                    {a.name}
-                  </Link>
-                ))}
-              </div>
-            </div>
-          )}
-
-          {sortedFleet.length > 0 && (
-            <div className="flex gap-2 mt-4 justify-end">
-              <button
-                type="button"
-                onClick={handleExportCsv}
-                className="text-sm px-4 py-2 rounded-lg border bg-white text-gray-900 font-medium inline-flex items-center gap-2"
-                style={{ borderColor: "var(--border)" }}
-              >
-                <Download size={14} /> Export CSV
-              </button>
-              <Suspense fallback={
-                <span className="text-sm px-4 py-2 rounded-lg bg-gray-900 text-white font-medium inline-flex items-center gap-2 opacity-60">
-                  <FileText size={14} /> Preparing export…
-                </span>
-              }>
-                <FleetCFODownloadLink data={fleetReportData} fileName={`arceo-fleet-cfo-report-${todayIso()}.pdf`} />
-              </Suspense>
-            </div>
-          )}
-        </>
+              {shownToolActions.map((t) => (
+                <tr key={t.key} className="hover:bg-neutral-sunken transition-colors">
+                  <td className="py-4 px-6">
+                    <span className="font-monospace-data text-neutral-primary font-medium flex items-center gap-2">
+                      <span className="w-1.5 h-1.5 rounded-full shrink-0" style={{ background: "var(--accent)" }} />
+                      {t.tool}
+                    </span>
+                  </td>
+                  <td className="py-4 px-6 text-neutral-secondary">{t.agent}</td>
+                  <td className="py-4 px-6 text-right font-monospace-data text-neutral-primary">{t.calls.toLocaleString()}</td>
+                  <td className="py-4 px-6 text-right font-monospace-data text-neutral-secondary">${t.costPer.toFixed(3)}</td>
+                  <td className="py-4 px-6 text-right font-monospace-data font-semibold" style={{ color: "var(--accent)" }}>
+                    ${t.monthly.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        <div className="p-4 px-6 bg-bar flex items-center justify-between font-meta text-meta text-on-bar">
+          <span>
+            Showing {shownToolActions.length} of {topToolActions.length} priced tool {pluralize(topToolActions.length, "integration")}
+          </span>
+          <Suspense fallback={<span>Preparing export…</span>}>
+            <FleetCFODownloadLink data={fleetReportData} fileName={`arceo-fleet-cfo-report-${todayIso()}.pdf`} />
+          </Suspense>
+        </div>
+      </div>
+      </>
       )}
+
+      {/* Rendered outside the loaded/empty branch so the picker is reachable
+          even while a forecast batch is still coming back. */}
+      <AgentForecastPicker open={pickerOpen} rows={fleet} onClose={() => setPickerOpen(false)} />
+    </div>
+  )
+}
+
+/** Bar colours for the per-agent split — the single-hue chart ramp, so an
+ *  agent's bar never borrows the severity or risk-label scales. */
+/** Categorical series ramp: deep blue and cyan alternating, then their
+ *  tints. Peers, not a severity scale. */
+const SERIES = [
+  "var(--series-1)", "var(--series-2)", "var(--series-3)",
+  "var(--series-4)", "var(--series-5)", "var(--series-6)",
+]
+const AGENT_BAR_COLORS = SERIES
+
+/** One hero metric card: eyebrow + icon, then the figure block. */
+function KpiCard({
+  label, Icon, iconColor, children,
+}: {
+  label: string
+  Icon: typeof Banknote
+  iconColor?: string
+  children: React.ReactNode
+}) {
+  return (
+    <div className="bg-white p-6 rounded-xl flex flex-col justify-between">
+      <div className="flex items-center justify-between">
+        <span className="font-eyebrow text-eyebrow text-neutral-secondary uppercase">{label}</span>
+        <Icon size={20} style={{ color: iconColor ?? "var(--accent)" }} />
+      </div>
+      <div className="my-4">{children}</div>
+    </div>
+  )
+}
+
+/** A labelled share breakdown with a bar per row. */
+function BreakdownCard({
+  eyebrow, title, total, rows, footNote, linkLabel, linkTo,
+}: {
+  eyebrow: string
+  title: string
+  total: string
+  rows: { label: string; amount: number; pct: number; color: string }[]
+  footNote: string
+  linkLabel: string
+  linkTo: string
+}) {
+  return (
+    <div className="bg-white p-6 rounded-xl flex flex-col justify-between">
+      <div>
+        <div className="flex items-start justify-between gap-3 mb-4">
+          <div>
+            <span className="font-eyebrow text-eyebrow text-neutral-secondary uppercase">{eyebrow}</span>
+            <h2 className="font-card-title text-card-title text-neutral-primary m-0">{title}</h2>
+          </div>
+          <span className="font-monospace-data text-neutral-primary whitespace-nowrap">{total}</span>
+        </div>
+        <div className="flex flex-col gap-4 mt-6">
+          {rows.length === 0 && (
+            <p className="font-meta text-meta text-neutral-muted m-0">Nothing measured yet.</p>
+          )}
+          {rows.map((r) => (
+            <div key={r.label}>
+              <div className="flex justify-between gap-3 mb-1.5 font-body text-body">
+                <span className="font-medium text-neutral-primary flex items-center gap-2 min-w-0">
+                  <span className="w-2 h-2 rounded-full shrink-0" style={{ background: r.color }} />
+                  <span className="truncate">{r.label}</span>
+                </span>
+                <span className="font-monospace-data text-neutral-primary whitespace-nowrap">
+                  {r.pct}% <span className="text-neutral-secondary">({formatMoney(r.amount)})</span>
+                </span>
+              </div>
+              <div className="w-full bg-neutral-sunken h-2 rounded-full overflow-hidden">
+                <div className="h-full rounded-full" style={{ width: `${r.pct}%`, background: r.color }} />
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+      <div className="flex items-center justify-between mt-6 pt-4 border-t border-neutral-border font-meta text-meta text-neutral-secondary">
+        <span>{footNote}</span>
+        <Link to={linkTo} style={{ color: "var(--text-link)" }} className="no-underline">
+          {linkLabel} →
+        </Link>
+      </div>
+    </div>
+  )
+}
+
+// ── Agent forecast picker ─────────────────────────────────────────────────────
+
+interface FleetRow {
+  id: string
+  name: string
+  agentType: string
+  risk: number
+  riskTone: string
+  forecast: MockSpend | null
+}
+
+/**
+ * Centred picker for jumping from the fleet rollup to one agent's own forecast.
+ *
+ * Same shell as the Configure Simulation dialog — scrim, header band, footer
+ * band — so every modal in the product opens the same way. Rows are links, not
+ * click handlers, so a forecast can be opened in a new tab.
+ */
+function AgentForecastPicker({
+  open,
+  rows,
+  onClose,
+}: {
+  open: boolean
+  rows: FleetRow[]
+  onClose: () => void
+}) {
+  const [query, setQuery] = useState("")
+  const inputRef = useRef<HTMLInputElement>(null)
+
+  useEffect(() => {
+    if (!open) return
+    setQuery("")
+    const t = window.setTimeout(() => inputRef.current?.focus(), 0)
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") onClose() }
+    window.addEventListener("keydown", onKey)
+    return () => { window.clearTimeout(t); window.removeEventListener("keydown", onKey) }
+  }, [open, onClose])
+
+  if (!open) return null
+
+  const q = query.trim().toLowerCase()
+  const visible = q
+    ? rows.filter((r) => r.name.toLowerCase().includes(q) || r.agentType.toLowerCase().includes(q))
+    : rows
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 overflow-y-auto"
+      style={{ background: "rgba(30, 40, 54, 0.5)", backdropFilter: "blur(2px)" }}
+      onClick={onClose}
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="agent-forecast-picker-title"
+        onClick={(e) => e.stopPropagation()}
+        className="w-full max-w-2xl bg-surface-container-lowest border border-neutral-border rounded-lg flex flex-col my-auto outline-none"
+        style={{ maxHeight: "calc(100vh - 2rem)", boxShadow: "0 4px 24px rgba(30, 40, 54, 0.08), 0 1px 2px rgba(15,15,15,0.03)" }}
+      >
+        {/* Header */}
+        <div className="px-8 pt-8 pb-6 border-b border-neutral-border shrink-0">
+          <h2
+            id="agent-forecast-picker-title"
+            className="text-page-title font-page-title text-on-surface mb-2 tracking-tight m-0"
+          >
+            Agent forecasts
+          </h2>
+          <p className="text-body font-body text-neutral-secondary leading-relaxed m-0">
+            Open one agent&rsquo;s forecast, with its drivers, confidence tier and sensitivity, instead of the fleet rollup.
+          </p>
+          <div className="relative mt-5">
+            <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-neutral-secondary" />
+            <input
+              ref={inputRef}
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="Search agents…"
+              aria-label="Search agents"
+              className="w-full pl-9 pr-3 py-2.5 rounded-lg border border-neutral-border bg-surface-container-lowest text-body font-body text-on-surface outline-none focus:border-primary"
+            />
+          </div>
+        </div>
+
+        {/* Body */}
+        <div className="px-8 py-5 overflow-y-auto">
+          {visible.length === 0 ? (
+            <p className="text-body font-body text-neutral-secondary m-0 py-6 text-center">
+              No agents match “{query}”.
+            </p>
+          ) : (
+            <div className="flex flex-col">
+              {visible.map((r) => {
+                const f = r.forecast
+                const usable = f !== null && f.available !== false && f.point != null
+                return (
+                  <Link
+                    key={r.id}
+                    to={`/agent/${r.id}/spend`}
+                    onClick={onClose}
+                    className="flex items-center gap-4 py-3 px-3 -mx-3 rounded-lg no-underline hover:bg-neutral-sunken transition-colors"
+                  >
+                    <span
+                      aria-hidden
+                      className="shrink-0 rounded-full"
+                      style={{ width: 8, height: 8, background: r.riskTone }}
+                    />
+                    <span className="min-w-0 flex-1">
+                      <span className="block text-body font-body font-medium text-on-surface truncate">
+                        {r.name}
+                      </span>
+                      <span className="block font-monospace-label text-monospace-label text-neutral-secondary truncate">
+                        {r.agentType || "agent"} · risk {Math.round(r.risk)}
+                      </span>
+                    </span>
+                    <span className="shrink-0 text-right">
+                      {usable ? (
+                        <>
+                          <span className="block font-monospace-data text-monospace-data text-on-surface">
+                            {formatMoney(f!.point!)}
+                          </span>
+                          <span className="block font-monospace-label text-monospace-label text-neutral-secondary">
+                            per month
+                          </span>
+                        </>
+                      ) : (
+                        // Never render an uncalibrated forecast as $0 — the
+                        // fleet rollup makes the same distinction.
+                        <span className="block font-monospace-label text-monospace-label text-neutral-secondary">
+                          Needs data
+                        </span>
+                      )}
+                    </span>
+                    <ChevronRight size={16} className="shrink-0 text-neutral-secondary" />
+                  </Link>
+                )
+              })}
+            </div>
+          )}
+        </div>
+
+        {/* Footer */}
+        <div className="px-8 py-5 border-t border-neutral-border bg-neutral-sunken flex items-center justify-between gap-3 rounded-b-lg shrink-0">
+          <span className="font-monospace-label text-monospace-label text-neutral-secondary">
+            {visible.length} of {rows.length} {rows.length === 1 ? "agent" : "agents"}
+          </span>
+          <button
+            type="button"
+            onClick={onClose}
+            className="btn btn--secondary"
+          >
+            Close
+          </button>
+        </div>
+      </div>
     </div>
   )
 }

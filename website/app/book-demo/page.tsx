@@ -1,193 +1,159 @@
 "use client";
 
 import { useState } from "react";
-import Navbar from "../../components/Navbar";
-import Footer from "../../components/Footer";
+import Link from "next/link";
+import Navbar from "@/components/Navbar";
+import Footer from "@/components/Footer";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Textarea } from "@/components/ui/textarea";
+
+/* Demo request. Posts to /api/demo-request, which records the lead and only
+   reports success once it is stored somewhere we control. On failure the
+   visitor gets a prefilled email instead of a false confirmation. */
+
+const FALLBACK_EMAIL = "akakash.sathish@gmail.com";
+
+type Status = "idle" | "submitting" | "success" | "error";
 
 export default function BookDemoPage() {
-  const [submitted, setSubmitted] = useState(false);
+  const [status, setStatus] = useState<Status>("idle");
+  const [error, setError] = useState("");
   const [form, setForm] = useState({
     name: "",
     email: "",
     company: "",
     role: "",
     message: "",
+    website: "", // honeypot: hidden from people, bots fill it in
   });
 
-  const handleSubmit = (e: React.FormEvent) => {
+  async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
-    const body = [
-      `Name: ${form.name}`,
-      `Email: ${form.email}`,
-      `Company: ${form.company || "(not provided)"}`,
-      `Role: ${form.role || "(not provided)"}`,
-      "",
-      "Message:",
-      form.message || "(none)",
-    ].join("\n");
-    const mailto = `mailto:akakash.sathish@gmail.com`
-      + `?subject=${encodeURIComponent("Arceo demo request: " + (form.name || form.email))}`
-      + `&body=${encodeURIComponent(body)}`;
-    window.location.href = mailto;
-    setSubmitted(true);
-  };
+    setStatus("submitting");
+    setError("");
+    try {
+      const res = await fetch("/api/demo-request", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(form),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.ok) {
+        setError(data.error || "We couldn't send that just now.");
+        setStatus("error");
+        return;
+      }
+      setStatus("success");
+    } catch {
+      setError("We couldn't reach the server.");
+      setStatus("error");
+    }
+  }
 
   const update = (k: keyof typeof form) => (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) =>
     setForm({ ...form, [k]: e.target.value });
 
+  const mailtoFallback =
+    `mailto:${FALLBACK_EMAIL}` +
+    `?subject=${encodeURIComponent("Arceo demo request: " + (form.name || form.email))}` +
+    `&body=${encodeURIComponent(
+      [
+        `Name: ${form.name}`,
+        `Email: ${form.email}`,
+        `Company: ${form.company || "(not provided)"}`,
+        `Role: ${form.role || "(not provided)"}`,
+        "",
+        "Message:",
+        form.message || "(none)",
+      ].join("\n"),
+    )}`;
+
   return (
     <>
       <Navbar />
-      <section style={{
-        minHeight: "calc(100vh - 64px)",
-        background: "#fff",
-        display: "flex",
-        alignItems: "center",
-        padding: "80px 24px",
-      }}>
-        <div style={{ maxWidth: 560, margin: "0 auto", width: "100%" }}>
-
-          {!submitted ? (
-            <>
-              <h1 style={{
-                fontFamily: "var(--font-poppins), system-ui, sans-serif",
-                fontSize: 44,
-                fontWeight: 700,
-                lineHeight: 1.15,
-                letterSpacing: "-0.02em",
-                color: "#111827",
-                marginBottom: 12,
-              }}>
-                Book a demo
-              </h1>
-              <p style={{
-                fontSize: 16,
-                color: "#6b7280",
-                lineHeight: 1.6,
-                marginBottom: 40,
-              }}>
-                Tell us a bit about your team and we&apos;ll get back within 24 hours.
-              </p>
-
-              <form onSubmit={handleSubmit} style={{ display: "flex", flexDirection: "column", gap: 18 }}>
-                <Field label="Full name" required>
-                  <input
-                    type="text"
-                    required
-                    value={form.name}
-                    onChange={update("name")}
-                    style={inputStyle}
-                  />
-                </Field>
-
-                <Field label="Work email" required>
-                  <input
-                    type="email"
-                    required
-                    value={form.email}
-                    onChange={update("email")}
-                    style={inputStyle}
-                  />
-                </Field>
-
-                <Field label="Company">
-                  <input
-                    type="text"
-                    value={form.company}
-                    onChange={update("company")}
-                    style={inputStyle}
-                  />
-                </Field>
-
-                <Field label="Role">
-                  <input
-                    type="text"
-                    placeholder="CTO, Security Lead, Engineer..."
-                    value={form.role}
-                    onChange={update("role")}
-                    style={inputStyle}
-                  />
-                </Field>
-
-                <Field label="What brings you to Arceo?">
-                  <textarea
-                    rows={4}
-                    value={form.message}
-                    onChange={update("message")}
-                    style={{ ...inputStyle, resize: "vertical", fontFamily: "inherit" }}
-                  />
-                </Field>
-
-                <button type="submit" className="btn-black" style={{
-                  marginTop: 12,
-                  fontSize: 14,
-                  padding: "12px 22px",
-                  justifyContent: "center",
-                  cursor: "pointer",
-                  border: "none",
-                }}>
-                  Submit interest
-                  <svg width="13" height="13" viewBox="0 0 13 13" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                    <path d="M2.5 6.5h8M7 3l3.5 3.5L7 10"/>
-                  </svg>
-                </button>
-              </form>
-            </>
-          ) : (
-            <div style={{ textAlign: "center", padding: "40px 0" }}>
-              <div style={{
-                width: 56, height: 56, borderRadius: "50%",
-                background: "#111827", color: "#fff",
-                display: "inline-flex", alignItems: "center", justifyContent: "center",
-                marginBottom: 24,
-              }}>
-                <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-                  <polyline points="20 6 9 17 4 12" />
-                </svg>
-              </div>
-              <h1 style={{
-                fontFamily: "var(--font-poppins), system-ui, sans-serif",
-                fontSize: 36,
-                fontWeight: 700,
-                color: "#111827",
-                marginBottom: 12,
-                letterSpacing: "-0.02em",
-              }}>
-                Thanks, {form.name || "we got it"}
-              </h1>
-              <p style={{ fontSize: 16, color: "#6b7280", lineHeight: 1.6 }}>
-                We&apos;ll reach out to <strong style={{ color: "#111827" }}>{form.email}</strong> within 24 hours.
-              </p>
-            </div>
-          )}
-
+      <main className="container-site grid gap-12 pt-14 pb-20 sm:pt-20 lg:grid-cols-[minmax(0,1fr)_minmax(0,520px)] lg:gap-20">
+        <div>
+          <h1 className="text-[40px] font-semibold leading-[1.05] tracking-[-0.035em] text-ink sm:text-[52px]">Book a demo</h1>
+          <p className="mt-5 max-w-[460px] text-[17px] leading-relaxed text-ink-2">
+            Thirty minutes on a call. Bring a prompt your team uses or an agent you are building, and we will run it
+            through Arceo with you.
+          </p>
+          <ul className="mt-8 flex max-w-[460px] flex-col gap-3 border-t pt-6 text-[14.5px] leading-relaxed text-ink-2">
+            <li>We show what it could break and which warnings it trips.</li>
+            <li>You leave with a monthly cost forecast and its range.</li>
+          </ul>
         </div>
-      </section>
+
+        <div className="rounded-xl border bg-white p-6 shadow-sm sm:p-8">
+          {status === "success" ? (
+            <div role="status">
+              <h2 className="text-[22px] font-semibold tracking-[-0.02em] text-ink">Thanks, we have it.</h2>
+              <p className="mt-2 text-[15px] leading-relaxed text-ink-2">
+                We will email {form.email || "you"} to find a time.
+              </p>
+              <Button asChild variant="outline" className="mt-6 h-10 bg-white px-4 text-[14px]">
+                <Link href="/">Back to the homepage</Link>
+              </Button>
+            </div>
+          ) : (
+            <form onSubmit={handleSubmit} className="flex flex-col gap-5">
+              <Field id="name" label="Full name" required>
+                <Input id="name" required autoComplete="name" value={form.name} onChange={update("name")} className="h-10 text-[15px]" />
+              </Field>
+              <Field id="email" label="Work email" required>
+                <Input id="email" type="email" required autoComplete="email" value={form.email} onChange={update("email")} className="h-10 text-[15px]" />
+              </Field>
+              <div className="grid gap-5 sm:grid-cols-2">
+                <Field id="company" label="Company">
+                  <Input id="company" autoComplete="organization" value={form.company} onChange={update("company")} className="h-10 text-[15px]" />
+                </Field>
+                <Field id="role" label="Role">
+                  <Input id="role" autoComplete="organization-title" value={form.role} onChange={update("role")} className="h-10 text-[15px]" />
+                </Field>
+              </div>
+              <Field id="message" label="What would you like to see?">
+                <Textarea id="message" rows={4} value={form.message} onChange={update("message")} className="text-[15px]" />
+              </Field>
+
+              <input
+                type="text"
+                tabIndex={-1}
+                autoComplete="off"
+                aria-hidden="true"
+                value={form.website}
+                onChange={update("website")}
+                className="absolute -left-[9999px] h-px w-px opacity-0"
+              />
+
+              {status === "error" && (
+                <div role="alert" className="rounded-md border border-critical-line bg-critical-bg p-3 text-[14px] leading-relaxed text-critical">
+                  {error}{" "}
+                  <a href={mailtoFallback} className="font-medium underline underline-offset-2">Email us instead</a>.
+                </div>
+              )}
+
+              <Button type="submit" disabled={status === "submitting"} className="h-11 text-[15px]">
+                {status === "submitting" ? "Sending…" : "Request a demo"}
+              </Button>
+            </form>
+          )}
+        </div>
+      </main>
       <Footer />
     </>
   );
 }
 
-function Field({ label, required, children }: { label: string; required?: boolean; children: React.ReactNode }) {
+function Field({ id, label, required, children }: { id: string; label: string; required?: boolean; children: React.ReactNode }) {
   return (
-    <label style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-      <span style={{ fontSize: 13, fontWeight: 600, color: "#374151" }}>
-        {label}{required && <span style={{ color: "#dc2626", marginLeft: 4 }}>*</span>}
-      </span>
+    <div className="flex flex-col gap-2">
+      <Label htmlFor={id} className="text-[13.5px] text-ink">
+        {label}
+        {required && <span className="text-ink-4"> (required)</span>}
+      </Label>
       {children}
-    </label>
+    </div>
   );
 }
-
-const inputStyle: React.CSSProperties = {
-  fontSize: 15,
-  padding: "11px 14px",
-  border: "1px solid #d1d5db",
-  borderRadius: 8,
-  background: "#fff",
-  color: "#111827",
-  outline: "none",
-  fontFamily: "inherit",
-  width: "100%",
-  boxSizing: "border-box",
-};

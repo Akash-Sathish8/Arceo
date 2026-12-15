@@ -11,15 +11,15 @@ import { useEffect, useRef, useState } from "react"
 import {
   Banknote, Sliders, PieChart, Target,
   TrendingUp, Shield, Search, FileText, Plus, HelpCircle, X,
-  AlertTriangle, Check, ArrowRight,
+  AlertTriangle, Check, ArrowRight, Info, Gauge,
 } from "lucide-react"
 import type { MockSpend } from "@/lib/mockSpend"
 import { fetchSpendForecast, fetchSpendTimeseries, fetchSpendAnomalies, fetchBudgetFit, fetchSavedBudget, saveBudget, applyGatePolicy, setForecastInputs, runSweep } from "@/lib/spendApi"
 import type { SpendTimeseries, SpendAnomaly, BudgetFit, SavedBudget } from "@/lib/spendApi"
 import { ExportCFOReportButton } from "@/components/ExportCFOReportButton"
 import { apiFetch } from "@/lib/api"
+import { currentOrgName } from "@/lib/orgName"
 import { toast } from "@/components/shared/Toast"
-import { pickWorstCase, type CostReportResponse } from "@/lib/cfoReport"
 
 type SourceStatus = "calibrated" | "active" | "partial" | "disconnected"
 
@@ -33,37 +33,51 @@ const STATUS_TONE: Record<SourceStatus, string> = {
 type Confidence = "low" | "medium" | "high"
 
 const CONFIDENCE_CHIP: Record<Confidence, { label: string; bg: string; color: string; border: string; tooltip: string }> = {
-  low:    { label: "LOW CONFIDENCE",    bg: "var(--severity-medium-bg)",   color: "var(--severity-high)",     border: "var(--severity-medium-border)", tooltip: "Based on the agent's capabilities alone. Confidence improves as sandbox runs and live traces accumulate — the Data sources panel below shows what's connected." },
-  medium: { label: "MEDIUM CONFIDENCE", bg: "var(--severity-medium-bg)",   color: "var(--severity-medium)",   border: "var(--severity-medium-border)", tooltip: "Test runs measured how this agent behaves (steps per task, response sizes) — but not production volumes like document sizes or which actions dominate real traffic, so the range stays wide on the high side. Connect live traffic to tighten it." },
+  low:    { label: "LOW CONFIDENCE",    bg: "var(--severity-medium-bg)",   color: "var(--on-caution)",     border: "var(--severity-medium-border)", tooltip: "Based on the agent's capabilities alone. Confidence improves as sandbox runs and live traces build up. The Data sources panel below shows what's connected." },
+  medium: { label: "MEDIUM CONFIDENCE", bg: "var(--severity-medium-bg)",   color: "var(--on-caution)",   border: "var(--severity-medium-border)", tooltip: "Test runs measured how this agent behaves, like steps per task and response sizes. They can't see production volumes such as document sizes or which actions dominate real traffic, so the range stays wide on the high side. Connect live traffic to tighten it." },
   high:   { label: "HIGH CONFIDENCE",   bg: "var(--severity-safe-bg)",     color: "var(--severity-safe)",     border: "var(--severity-safe-border)",   tooltip: "Based on this agent's real production calls. The longer the observed window, the more the monthly number can be trusted." },
 }
 
 // Per-input provenance: never let a defaulted input read as a measurement.
-const SOURCE_BADGE: Record<string, { label: string; color: string; bg: string; tip: string }> = {
-  declared: { label: "declared", color: "var(--severity-safe, #047857)",  bg: "var(--severity-safe-bg, #ecfdf5)",   tip: "You declared this value." },
-  measured: { label: "measured", color: "var(--severity-safe, #047857)",  bg: "var(--severity-safe-bg, #ecfdf5)",   tip: "Measured from this agent's sandbox or live traces." },
-  default:  { label: "default",  color: "var(--severity-medium, #b45309)", bg: "var(--severity-medium-bg, #fffbeb)", tip: "Industry-typical default — not measured for this agent. Declare it or run a sweep to make it real." },
-  volume:   { label: "in volume", color: "var(--severity-safe, #047857)",  bg: "var(--severity-safe-bg, #ecfdf5)",   tip: "Your declared daily volume already counts every model call, so no extra per-run multiplier is applied. Declare turns per run if your number was runs, not calls." },
+// The engine's HIGH gate (spend_forecast.py LIVE_TRACE_MIN_CALLS /
+// LIVE_TRACE_MIN_ACTIVE_DAYS): 50 captured calls in the trailing 7 days
+// spanning at least 3 distinct calendar days. There is no elapsed-time
+// requirement — copy must never promise a "7 days" upgrade.
+const HIGH_GATE_CALLS = 50
+const HIGH_GATE_DAYS = 3
+
+// Three states, separated by hue AND border — never by weight alone.
+// DECLARED is deliberately neutral: painting a typed-in number green spent
+// "measured" credibility on an assumption, which is the one thing this row
+// exists to prevent.
+const SOURCE_BADGE: Record<string, { label: string; variant: string; tip: string }> = {
+  declared: { label: "declared", variant: "",                     tip: "You declared this value." },
+  measured: { label: "measured", variant: " prov-chip--measured", tip: "Measured from this agent's sandbox or live traces." },
+  default:  { label: "default",  variant: " prov-chip--default",  tip: "A typical industry default. We have not measured this one for your agent, so declare it or run a sweep to make it real." },
+  volume:   { label: "in volume", variant: "",                    tip: "Your declared daily volume already counts every model call, so no extra per-run multiplier is applied. Declare turns per run if your number was runs, not calls." },
 }
 
-function SourceBadge({ source }: { source?: string }) {
+function ProvenanceChip({ label, source }: { label: string; source?: string }) {
   const s = source ? SOURCE_BADGE[source] : undefined
   if (!s) return null
   return (
-    <span
-      className="text-[9px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded ml-1.5 cursor-help align-middle"
-      title={s.tip}
-      style={{ background: s.bg, color: s.color }}
-    >{s.label}</span>
+    <span className={`prov-chip${s.variant}`} title={s.tip}>
+      <span style={{ fontWeight: 500 }}>{label}</span>
+      <span className="prov-chip__state">
+        {source === "measured" && <Check size={11} strokeWidth={2.6} />}
+        {source === "default" && <AlertTriangle size={11} strokeWidth={2.6} />}
+        {s.label}
+      </span>
+    </span>
   )
 }
 
 type SliderTone = "neutral" | "positive" | "negative"
 
 function LiveSlider({
-  label, value, displayValue, min, max, step, onChange, tone = "neutral",
+  label, value, displayValue, hint, min, max, step, onChange, tone = "neutral",
 }: {
-  label: string; value: number; displayValue: string;
+  label: string; value: number; displayValue: string; hint?: string;
   min: number; max: number; step: number;
   onChange: (v: number) => void; tone?: SliderTone;
 }) {
@@ -76,8 +90,14 @@ function LiveSlider({
                   : "slider-knob"
   return (
     <div className="slider-row">
-      <label className="text-sm text-gray-600">{label}</label>
-      <div className="relative h-6 flex items-center">
+      <div className="flex items-end justify-between gap-3">
+        <label className="text-sm text-gray-600">
+          {label}
+          {hint && <span className="block text-[11px] leading-tight mt-0.5" style={{ color: "var(--ink-400)" }}>{hint}</span>}
+        </label>
+        <span className="text-sm font-semibold mono" style={{ color: "var(--ink-900)" }}>{displayValue}</span>
+      </div>
+      <div className="relative h-6 flex items-center mt-1.5">
         <div className="slider-track">
           <div className={fillClass} style={{ width: `${fillPct}%` }} />
         </div>
@@ -90,19 +110,24 @@ function LiveSlider({
           className="absolute inset-0 w-full opacity-0 cursor-pointer"
         />
       </div>
-      <div className="text-right text-sm font-semibold mono">{displayValue}</div>
     </div>
   )
 }
 
-function PanelCard({ title, icon, help, children, fullWidth = false }: { title: string; icon: React.ReactNode; help?: string; children: React.ReactNode; fullWidth?: boolean }) {
+/** Title + subtitle sit on a sunken header band, so every panel opens the
+ *  same way and the body starts on a clean edge. `footer` renders flush to
+ *  the card's bottom edge, outside the body padding. */
+function PanelCard({ title, icon, help, children, footer, fullWidth = false }: { title: string; icon: React.ReactNode; help?: string; children: React.ReactNode; footer?: React.ReactNode; fullWidth?: boolean }) {
   return (
-    <div className={`panel-card ${fullWidth ? "panel-card--wide" : ""}`}>
-      <h3 className="text-[13px] font-semibold flex items-center gap-2">
-        <span className="text-gray-500">{icon}</span> {title}
-      </h3>
-      {help && <p className="mt-1 mb-4 text-xs text-gray-400">{help}</p>}
-      {children}
+    <div className={`panel-card panel-card--framed ${fullWidth ? "panel-card--wide" : ""}`}>
+      <div className="panel-head">
+        <h3 className="panel-head__title">
+          <span style={{ color: "var(--ink-400)", display: "flex" }}>{icon}</span> {title}
+        </h3>
+        {help && <p className="panel-head__sub">{help}</p>}
+      </div>
+      <div className="panel-body">{children}</div>
+      {footer}
     </div>
   )
 }
@@ -202,7 +227,7 @@ function AnomalyBanner({ anomaly, displayName }: { anomaly: SpendAnomaly; displa
         </div>
         <div className="text-gray-700 mt-1">
           {displayName} spent <span className="mono font-semibold">${anomaly.last24hUsd.toFixed(2)}</span> in
-          the last 24 hours — <span className="font-semibold">{anomaly.ratio.toFixed(1)}× its usual daily
+          the last 24 hours, <span className="font-semibold">{anomaly.ratio.toFixed(1)}× its usual daily
           rate</span> (normally about <span className="mono">${anomaly.baselineDailyUsd.toFixed(2)}</span> per day).
         </div>
         {anomaly.drivers.length > 0 && (
@@ -225,7 +250,6 @@ function downloadForecastCsv(
   displayName: string,
   m: MockSpend,
   timeseries: SpendTimeseries | null,
-  costReport: CostReportResponse | null,
 ) {
   const rows: Array<Array<string | number>> = [
     ["Arceo cost forecast", displayName],
@@ -251,14 +275,6 @@ function downloadForecastCsv(
   if (m.topTools?.length) {
     rows.push([], ["Top tool calls", "Calls per month", "Cost per call (USD)", "Monthly (USD)"])
     for (const t of m.topTools) rows.push([t.tool, t.callsPerMonth, t.costPer, t.monthly])
-  }
-  if (costReport) {
-    rows.push(
-      [],
-      ["Worst-case exposure", "Value"],
-      ["Worst single incident (USD, up to)", costReport.per_incident.max_usd],
-      ["Risky actions without a guarding rule", `${costReport.total_unprotected} of ${costReport.total_risky_actions}`],
-    )
   }
   if (timeseries?.hasData) {
     rows.push([], ["Observed daily LLM spend", "", ""], ["Date", "USD", "Calls"])
@@ -295,7 +311,7 @@ function relativeTime(iso: string | undefined): string {
 }
 
 function formatCalibrationDate(iso: string | undefined): string {
-  if (!iso) return "—"
+  if (!iso) return "Not set"
   const d = new Date(iso)
   if (Number.isNaN(d.getTime())) return iso
   return d.toLocaleDateString("en-US", { year: "numeric", month: "long", day: "numeric" })
@@ -305,7 +321,7 @@ function CostPortfolioEmpty({ agentId, displayName }: { agentId: string | undefi
   return (
     <div className="min-h-screen p-8" style={{ background: "var(--bg-page)" }}>
       <div className="text-xs text-gray-400 mb-2">
-        <Link to="/" className="hover:underline" style={{ color: "var(--text-link)" }}>Agents</Link> · <Link to={`/agent/${agentId}`} className="hover:underline" style={{ color: "var(--text-link)" }}>{displayName}</Link> · Cost portfolio
+        <Link to="/agents" className="hover:underline" style={{ color: "var(--text-link)" }}>Agents</Link> · <Link to={`/agent/${agentId}`} className="hover:underline" style={{ color: "var(--text-link)" }}>{displayName}</Link> · Cost portfolio
       </div>
       <h1 className="text-2xl font-bold tracking-tight">Cost portfolio · {displayName}</h1>
       <div className="panel-card mt-8 text-center" style={{ padding: 48 }}>
@@ -330,7 +346,7 @@ function CostPortfolioLoading({ agentId, displayName }: { agentId: string | unde
   return (
     <div className="min-h-screen p-8" style={{ background: "var(--bg-page)" }}>
       <div className="text-xs text-gray-400 mb-2">
-        <Link to="/" className="hover:underline" style={{ color: "var(--text-link)" }}>Agents</Link> · <Link to={`/agent/${agentId}`} className="hover:underline" style={{ color: "var(--text-link)" }}>{displayName}</Link> · Cost portfolio
+        <Link to="/agents" className="hover:underline" style={{ color: "var(--text-link)" }}>Agents</Link> · <Link to={`/agent/${agentId}`} className="hover:underline" style={{ color: "var(--text-link)" }}>{displayName}</Link> · Cost portfolio
       </div>
       <h1 className="text-2xl font-bold tracking-tight">Cost portfolio · {displayName}</h1>
       <p className="text-sm text-gray-500 mt-3">Loading forecast…</p>
@@ -420,9 +436,9 @@ function ForecastUnavailableView({
     const swept = await runSweep(agentId)
     if (!swept) {
       // Inputs still landed, so the forecast leaves "unavailable" — just at low tier.
-      toast("Sandbox run didn't complete — showing the estimate from your inputs", "error")
+      toast("The sandbox run didn't finish, so we're showing the estimate from your inputs", "error")
     } else {
-      toast("Agent sandboxed — measured forecast ready")
+      toast("Sandbox run finished. Your measured forecast is ready.")
     }
     setPhase("done")
     onDeclared()
@@ -440,7 +456,7 @@ function ForecastUnavailableView({
           <div className="mt-4 text-base font-semibold text-gray-800">Sandboxing {displayName}…</div>
           <p className="mt-2 text-sm text-gray-500 leading-relaxed">
             Running {displayName} through every risk scenario to measure its real token and turn
-            usage. This takes up to a minute — sit tight, we'll show the measured forecast when it's done.
+            usage. This takes up to a minute. Hang tight and we'll show the measured forecast as soon as it's done.
           </p>
         </div>
       </div>
@@ -464,7 +480,7 @@ function ForecastUnavailableView({
               </div>
               <p className="mt-2 text-sm text-gray-500 leading-relaxed">
                 {liveCalls7d} of {liveCallsNeeded ?? 5} calls captured so far. Once {liveCallsNeeded ?? 5} real
-                calls come through, a spend forecast built from your actual traffic appears here automatically —
+                calls come through, a spend forecast built from your real traffic shows up here automatically.
                 usually within a day. Don't want to wait? Answer three questions below and we'll estimate it now.
               </p>
             </>
@@ -473,7 +489,7 @@ function ForecastUnavailableView({
               <div className="mt-3 text-base font-semibold text-gray-800">No forecast yet for {displayName}</div>
               <p className="mt-2 text-sm text-gray-500 leading-relaxed">
                 We won't show a dollar figure built only from defaults. Tell us three things about how this
-                agent runs — we'll sandbox it against every risk scenario and hand back a measured
+                agent runs. We'll sandbox it against every risk scenario and hand back a measured
                 forecast with a real ± band.
               </p>
             </>
@@ -527,7 +543,7 @@ function ForecastUnavailableView({
                   <option key={opt.id} value={opt.id}>{opt.label}</option>
                 ))}
               </select>
-              <span className="text-[11px] text-gray-400">The model this agent calls — sets the price per token.</span>
+              <span className="text-[11px] text-gray-400">The model this agent calls. This sets the price per token.</span>
             </label>
             <label className="block">
               <span className="text-xs font-medium text-gray-600">How much does it read per run? <span className="font-normal text-gray-400">(optional)</span></span>
@@ -537,14 +553,14 @@ function ForecastUnavailableView({
                 className="mt-1 w-full px-3 py-2 rounded-md border bg-white text-sm"
                 style={{ borderColor: "var(--border)" }}
               >
-                <option value="">Not sure — estimate for me</option>
-                <option value="small">Just instructions — no documents</option>
+                <option value="">Not sure, estimate it for me</option>
+                <option value="small">Just instructions, no documents</option>
                 <option value="medium">A few pages (emails, tickets)</option>
                 <option value="large">Long documents (contracts, reports)</option>
                 <option value="xlarge">Whole knowledge bases (RAG, large retrievals)</option>
               </select>
               <span className="text-[11px] text-gray-400">
-                Agents that read big documents each run cost far more per call — this is the
+                Agents that read big documents on every run cost far more per call. This is the
                 single biggest thing a tool list can't tell us.
               </span>
             </label>
@@ -556,14 +572,14 @@ function ForecastUnavailableView({
               Sandbox agent &amp; generate report
             </button>
             <p className="text-[11px] text-gray-400 text-center">
-              Runs real scenarios against your agent (~30s–1min) to measure its actual usage.
+              Runs real scenarios against your agent (about 30 seconds to a minute) to measure what it actually uses.
             </p>
           </div>
         )}
 
         {coverage && coverage.declaredModel && !coverage.modelRecognized && (
           <div className="mt-4 text-[11px] text-gray-400 text-center">
-            Declared model <span className="mono">{coverage.declaredModel}</span> isn't in our price list —
+            We don't have a price for <span className="mono">{coverage.declaredModel}</span> yet, so
             add your rate in Settings → Cost model for an accurate number.
           </div>
         )}
@@ -591,7 +607,6 @@ function CostPortfolioContent({
   const [recalculating, setRecalculating] = useState(false)
   const [timeseries, setTimeseries] = useState<SpendTimeseries | null>(null)
   const [anomaly, setAnomaly] = useState<SpendAnomaly | null>(null)
-  const [costReport, setCostReport] = useState<CostReportResponse | null>(null)
 
   useEffect(() => {
     if (!agentId) return
@@ -599,11 +614,6 @@ function CostPortfolioContent({
     fetchSpendAnomalies().then((list) => {
       setAnomaly(list.find((a) => a.agentId === agentId) ?? null)
     })
-    // Worst-case exposure beside the spend forecast — the wedge in one view.
-    // daily_runs aligns annualized exposure with the forecast's volume.
-    apiFetch<CostReportResponse>(`/api/agents/${agentId}/cost-report?daily_runs=${forecast.runsPerDay ?? forecast.callsPerDay}`)
-      .then(setCostReport)
-      .catch(() => {})
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [agentId])
 
@@ -632,7 +642,6 @@ function CostPortfolioContent({
 
   const m = forecast
   const conf = CONFIDENCE_CHIP[m.confidence] ?? CONFIDENCE_CHIP.low
-  const riskCost = costReport ? pickWorstCase(costReport.items) : null
   // Budget-fit: CFO types a monthly number; we say whether it fits and, if not,
   // the honest levers to close the gap. Default to a round number near forecast.
   const budgetDefault = Math.max(1, Math.round(((m.point ?? 0) * 1.2) / 50) * 50)
@@ -673,7 +682,7 @@ function CostPortfolioContent({
     // Preserve an existing saved threshold instead of silently resetting to 80.
     const threshold = savedBudget?.alertThresholdPct ?? 80
     const ok = await saveBudget(agentId, budget, threshold)
-    toast(ok ? `Alert set — we'll ping Slack at ${threshold}% of $${budget.toLocaleString()}/mo` : "Couldn't save the alert", ok ? undefined : "error")
+    toast(ok ? `Alert set. We'll ping Slack at ${threshold}% of $${budget.toLocaleString()}/mo.` : "Couldn't save the alert", ok ? undefined : "error")
     if (ok) loadSavedBudget.current()
   }
 
@@ -686,7 +695,6 @@ function CostPortfolioContent({
       // Re-run budget-fit — the action is protected, so the gate rec drops.
       const f = await fetchBudgetFit(agentId, budget)
       setBudgetFit(f)
-      apiFetch<CostReportResponse>(`/api/agents/${agentId}/cost-report?daily_runs=${m.callsPerDay}`).then(setCostReport).catch(() => {})
     } else {
       toast("Couldn't apply the rule", "error")
     }
@@ -710,15 +718,15 @@ function CostPortfolioContent({
   return (
     <div className="min-h-screen p-8" style={{ background: "var(--bg-page)" }}>
       <div className="text-xs text-gray-400 mb-2">
-        <Link to="/" className="hover:underline" style={{ color: "var(--text-link)" }}>Agents</Link> · <Link to={`/agent/${agentId}`} className="hover:underline" style={{ color: "var(--text-link)" }}>{displayName}</Link> · Cost portfolio
+        <Link to="/agents" className="hover:underline" style={{ color: "var(--text-link)" }}>Agents</Link> · <Link to={`/agent/${agentId}`} className="hover:underline" style={{ color: "var(--text-link)" }}>{displayName}</Link> · Cost portfolio
       </div>
       <h1 className="text-2xl font-bold tracking-tight">
         Cost portfolio · {displayName}
         {m.isDemo && (
           <span
             className="align-middle ml-3 text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full cursor-help"
-            title="This agent's traffic is sample data seeded for demonstration — the math is real, but the calls were generated, not captured from a live agent."
-            style={{ background: "var(--severity-medium-bg)", color: "var(--severity-high)", border: "1px solid var(--severity-medium-border)" }}
+            title="This agent's traffic is sample data we seeded for the demo. The math is real, but the calls were generated rather than captured from a live agent."
+            style={{ background: "var(--severity-medium-bg)", color: "var(--on-caution)", border: "1px solid var(--severity-medium-border)" }}
           >Demo data</span>
         )}
       </h1>
@@ -746,7 +754,7 @@ function CostPortfolioContent({
                   <li>
                     This agent runs <span className="font-medium">{m.coverage.declaredModel}</span>, which isn't in our
                     price list. The forecast is priced at <span className="font-medium">{m.coverage.pricedModel}</span>{" "}
-                    rates — {m.coverage.modelMatch === "family"
+                    rates. {m.coverage.modelMatch === "family"
                       ? "the closest model family we know, but the real rate could be very different (some models cost double their siblings)"
                       : "a placeholder that could be materially off"}. Add your rate in{" "}
                     <Link to="/settings" className="underline" style={{ color: "var(--text-link)" }}>Settings → Cost model</Link>,
@@ -765,27 +773,17 @@ function CostPortfolioContent({
         </div>
       )}
 
-      <div className="panel-card mt-6 mb-8 flex items-start gap-6">
+      <div className="panel-card mt-6 mb-4 flex items-start gap-6">
         <div className="flex-1">
-          <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-gray-600">
+          <div className="flex items-center gap-3">
             <span
-              className="w-7 h-7 rounded-lg inline-flex items-center justify-center"
-              style={{ background: "var(--severity-safe-bg)", color: "var(--severity-safe)" }}
+              className="font-semibold uppercase"
+              style={{ fontSize: "var(--fs-micro)", letterSpacing: 0.5, color: "var(--ink-400)" }}
             >
-              <Banknote size={15} />
+              Estimated monthly spend
             </span>
-            Estimated monthly spend
-          </div>
-          <div className="mt-3 flex items-center gap-4">
-            <div className="mono font-bold tracking-tight text-gray-900 leading-none" style={{ fontSize: 64 }}>
-              ${m.point.toLocaleString()}
-            </div>
             <div className="relative">
-              <button
-                type="button"
-                onClick={() => setShowMethodology((v) => !v)}
-                className="inline-flex items-center gap-2 px-3 py-2 rounded-md text-xs font-medium bg-gray-100 hover:bg-gray-200 transition-colors border-0 cursor-pointer text-gray-700"
-              >
+              <button type="button" onClick={() => setShowMethodology((v) => !v)} className="btn btn--secondary inline-flex items-center gap-1.5 transition-colors cursor-pointer" >
                 <HelpCircle size={13} />
                 How this is calculated
               </button>
@@ -818,7 +816,7 @@ function CostPortfolioContent({
                       </div>
                       <div>
                         <div className="text-[10px] font-bold uppercase tracking-wider text-gray-500 mb-1">Confidence range</div>
-                        <p>The <strong className="mono">${m.low.toLocaleString()}–${m.high.toLocaleString()}</strong> band reflects how much data backs this forecast ({m.confidence} confidence), not measured run-to-run variance. It narrows as sandbox runs and live traces accumulate — reaching about ±15% after ~7 days of live production usage.</p>
+                        <p>The <strong className="mono">${m.low.toLocaleString()} to ${m.high.toLocaleString()}</strong> band reflects how much data backs this forecast ({m.confidence} confidence), not measured run-to-run variance. It narrows as evidence accumulates: high confidence (about ±15%) unlocks at {HIGH_GATE_CALLS}+ captured production calls spanning {HIGH_GATE_DAYS}+ distinct days in a week.</p>
                       </div>
                       <div>
                         <div className="text-[10px] font-bold uppercase tracking-wider text-gray-500 mb-1">How to raise confidence</div>
@@ -830,29 +828,64 @@ function CostPortfolioContent({
               )}
             </div>
           </div>
-          <div className="mt-3 text-sm text-gray-600">
-            range <span className="text-gray-900 mono font-semibold">${m.low.toLocaleString()} – ${m.high.toLocaleString()}</span>
+          <div className="mt-2 flex items-baseline gap-4 flex-wrap">
+            {/* Deep blue is the brand's Authority voice — it marks the one
+                number the whole page exists to produce. */}
+            <div className="mono font-semibold leading-none" style={{ fontSize: 44, letterSpacing: -1.2, color: "var(--accent)" }}>
+              ${m.point.toLocaleString()}
+            </div>
+            <div className="mono" style={{ fontSize: 16, color: "var(--ink-400)" }}>
+              ${m.low.toLocaleString()} to ${m.high.toLocaleString()}
+            </div>
+          </div>
+          <div className="mt-3 flex items-center gap-2 flex-wrap text-sm text-gray-600">
             <span
-              className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full mx-2 cursor-help"
+              className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full cursor-help"
               title={m.confidenceCap === "single_day_burst"
                 ? `This agent has enough captured calls for high confidence, but they all arrived within ${m.activeDays ?? 1} day${(m.activeDays ?? 1) === 1 ? "" : "s"}. One burst says little about a full month, so the range stays wider until traffic lands on at least 3 different days.`
                 : m.observedDays != null && m.confidence !== "high"
-                ? "Built from this agent's first captured production calls — real traffic, but not enough of it yet to promise a tight range. The range narrows automatically as calls accumulate; high confidence unlocks at 50 calls."
+                ? "Built from this agent's first captured production calls. That's real traffic, but not enough of it yet to promise a tight range. The range narrows automatically as calls accumulate; high confidence unlocks at 50 calls."
                 : conf.tooltip}
               style={{ background: conf.bg, color: conf.color, border: `1px solid ${conf.border}` }}
             >{conf.label}</span>
+            <span>· last calibrated <strong className="text-gray-900">{formatCalibrationDate(m.lastCalibrated)}</strong></span>
+          </div>
+          <div className="mt-1.5 flex flex-col gap-0.5">
             {m.observedDays != null && (
-              <span className="text-xs text-gray-500 mr-2">
+              <span className="text-xs text-gray-500">
                 {m.observedDays <= 1
                   ? "based on 1 day of observed traffic"
                   : `averaged over the last ${Math.round(m.observedDays)} days of traffic, including any days this agent didn't run`}
                 {m.confidence !== "high" && (m.confidenceCap === "single_day_burst"
-                  ? " — the calls cluster in a short burst; high confidence unlocks once traffic spreads across 3+ different days"
-                  : " — early days, so the range is wide; it tightens as more calls come through")}
+                  ? ", though the calls cluster in a short burst. High confidence unlocks once traffic spreads across 3 or more different days."
+                  : ". It is early days, so the range is wide. It tightens as more calls come through.")}
               </span>
             )}
-            · last calibrated <strong className="text-gray-900">{formatCalibrationDate(m.lastCalibrated)}</strong>
+            {/* HIGH-gate progress: numbers even for a sandbox-only agent, so
+                nobody is left with just a generic tooltip. The captured-call
+                count isn't on the available-forecast response (liveCalls7d is
+                sent only on unavailable ones), so days progress is shown where
+                measured and the gate is stated rather than faked. */}
+            {m.confidence !== "high" && (
+              <span className="text-xs text-gray-500">
+                {m.observedDays != null
+                  ? `${Math.min(m.activeDays ?? 0, HIGH_GATE_DAYS)}/${HIGH_GATE_DAYS} distinct traffic days toward high confidence (needs ${HIGH_GATE_CALLS}+ calls in a week)`
+                  : `high confidence unlocks at ${HIGH_GATE_CALLS}+ captured production calls spanning ${HIGH_GATE_DAYS}+ distinct days in a week; none captured yet`}
+              </span>
+            )}
           </div>
+          {/* A vendor rate that changes on a known date. Renders above the
+              confidence guidance because it is the one caption that explains a
+              step the customer will otherwise see in the chart and read as a
+              bug. Observed spend is priced at what was billed, and the forecast at
+              the standard rate. Backend decides whether there is anything to
+              say (spend_forecast._pricing_note); null the rest of the time. */}
+          {m.pricingNote && (
+            <div className="mt-2 flex items-start gap-2 text-xs text-gray-600 bg-gray-50 border border-gray-200 rounded-lg px-3 py-2">
+              <Info size={13} className="mt-0.5 flex-shrink-0 text-gray-400" />
+              <span>{m.pricingNote}</span>
+            </div>
+          )}
           {m.confidence !== "high" && (
             <div className="mt-2 text-xs text-gray-500">
               To raise confidence: connect production traces and let live data accumulate (biggest gain). Detail in <button
@@ -864,43 +897,132 @@ function CostPortfolioContent({
               >Confidence sources</button>.
             </div>
           )}
-          {m.inputSources && (
-            <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-gray-500">
-              <span className="font-semibold text-gray-400 uppercase tracking-wider text-[9px]">Where each input came from</span>
-              <span>Volume<SourceBadge source={m.inputSources.runsPerDay} /></span>
-              <span>Turns/run<SourceBadge source={m.inputSources.turnsPerRun} /></span>
-              <span>Tokens/call<SourceBadge source={m.inputSources.tokensPerCall} /></span>
-              <span>Cache<SourceBadge source={m.inputSources.cacheHit} /></span>
-              <span>Model<SourceBadge source={m.inputSources.model} /></span>
-              <span>Tool mix<SourceBadge source={m.inputSources.toolMix} /></span>
+          {/* The one step that is actionable from here. Live traces are the
+              bigger gain but need production traffic; a calibration run is
+              something you can do right now, and it is the only thing that
+              moves LOW to MEDIUM. Shown only at LOW, where that jump exists. */}
+          {m.confidence === "low" && agentId && (
+            <Link
+              to={`/sandbox?agent=${agentId}&purpose=calibrate`}
+              className="mt-3 inline-flex items-center gap-2 no-underline"
+              style={{
+                background: "var(--card)", border: "1px solid var(--line)",
+                color: "var(--ink-700)", borderRadius: "var(--radius-md)",
+                padding: "8px 14px", fontSize: 13, fontWeight: 500,
+                fontFamily: "var(--font-sans)",
+              }}
+            >
+              <Gauge size={15} strokeWidth={1.8} />
+              Calibrate with a sandbox run
+              <span style={{ color: "var(--ink-400)" }}>&rarr; medium</span>
+            </Link>
+          )}
+          {m.coverage?.declaredModel && (
+            <div className="mt-3 text-[11px] text-gray-500">
+              <span className="font-semibold text-gray-400 uppercase tracking-wider text-[9px]">
+                Which AI models this agent uses
+              </span>
+              <div className="mt-1.5 flex gap-6">
+                <div>
+                  <div className="text-gray-400">Set up as</div>
+                  <div className="mono text-gray-700 mt-0.5">{m.coverage.declaredModel}</div>
+                </div>
+                <div>
+                  <div className="text-gray-400">Actually ran</div>
+                  {(m.coverage.observedModels?.length ?? 0) === 0 ? (
+                    <div className="mt-0.5 text-gray-500">
+                      Not measured yet. We report this once the agent has run enough
+                      real calls for us to see which models it picks.
+                    </div>
+                  ) : (
+                    <>
+                      {m.coverage.observedModels!.map((om) => (
+                        <div key={om.model} className="mono text-gray-700 mt-0.5">
+                          {om.model}{" "}
+                          <span className="text-gray-500">{Math.round(om.costShare * 100)}% of cost</span>
+                        </div>
+                      ))}
+                      <div className="text-gray-400 mt-1">
+                        from {m.coverage.observedModels!.reduce((n, om) => n + om.calls, 0).toLocaleString()} captured calls
+                      </div>
+                    </>
+                  )}
+                </div>
+              </div>
+              {(m.coverage.observedModels?.length ?? 0) > 1 && (
+                <div className="mt-1.5 text-gray-500">
+                  This agent uses more than one model. The forecast is priced across
+                  the mix above, not on the single model it was set up with.
+                </div>
+              )}
             </div>
           )}
         </div>
-        {riskCost?.worst && (
-          <div className="text-right pl-6 border-l border-gray-100 self-center">
-            <div className="text-[10px] font-semibold text-gray-400 uppercase tracking-wider">Worst case if it goes wrong</div>
-            <div className="text-base font-semibold mono mt-1" style={{ color: "var(--severity-critical, #dc2626)" }}>
-              up to ${riskCost.worst.usd.toLocaleString()}
-            </div>
-            <div className="text-[10px] text-gray-400 mt-1">single incident · details below</div>
-          </div>
-        )}
-        <div className="text-right pl-6 border-l border-gray-100 self-center">
+        <div
+          className="text-right self-center flex-shrink-0"
+          style={{
+            background: "var(--paper-2)",
+            border: "1px solid var(--line)",
+            borderRadius: "var(--radius-lg)",
+            padding: "14px 18px",
+            minWidth: 220,
+          }}
+        >
           <div className="text-[10px] font-semibold text-gray-400 uppercase tracking-wider">Annual run rate</div>
-          <div className="text-base font-semibold mono text-gray-700 mt-1">${m.annual.toLocaleString()}</div>
+          <div className="mono" style={{ fontSize: 21, fontWeight: 600, color: "var(--ink-900)", marginTop: 4 }}>${m.annual.toLocaleString()}</div>
           <div className="text-[10px] text-gray-400 mt-1">at projected volume · pre-deployment</div>
         </div>
       </div>
 
+      {/* Provenance — which numbers came from real traffic and which are
+          assumptions. The one row on this page that keeps the forecast
+          honest, so it gets its own surface instead of a footnote. */}
+      {m.inputSources && (
+        <div className="panel-card mb-8">
+          <div
+            className="font-semibold uppercase"
+            style={{ fontSize: "var(--fs-micro)", letterSpacing: 0.5, color: "var(--ink-400)" }}
+          >
+            Where each input came from
+          </div>
+          <div className="mt-3 flex flex-wrap items-center gap-2">
+            <ProvenanceChip label="Volume" source={m.inputSources.runsPerDay} />
+            <ProvenanceChip label="Turns/run" source={m.inputSources.turnsPerRun} />
+            <ProvenanceChip label="Tokens/call" source={m.inputSources.tokensPerCall} />
+            <ProvenanceChip label="Cache" source={m.inputSources.cacheHit} />
+            <ProvenanceChip label="Model" source={m.inputSources.model} />
+            <ProvenanceChip label="Tool mix" source={m.inputSources.toolMix} />
+          </div>
+        </div>
+      )}
+
       <div className="grid grid-cols-2 gap-8">
-        <PanelCard title="Adjust forecast assumptions" icon={<Sliders size={14} />} help='Move any slider to recompute the forecast live. "Reset" snaps back to the inferred value from sandbox traces.'>
+        <PanelCard
+          title="Adjust forecast assumptions"
+          icon={<Sliders size={14} />}
+          help='Move any slider to recompute the forecast live. "Reset" snaps back to the inferred value from sandbox traces.'
+          footer={
+            <div className={`panel-footbar transition-opacity ${recalculating ? "opacity-60" : ""}`}>
+              <span
+                className="font-semibold uppercase"
+                style={{ fontSize: "var(--fs-micro)", letterSpacing: 0.5, color: "var(--aqua-deep)" }}
+              >
+                {recalculating ? "Recalculating…" : "Live forecast"}
+              </span>
+              <span className="mono" style={{ fontSize: 21, fontWeight: 600, color: "var(--aqua-deep)" }}>
+                ${m.low.toLocaleString()} to ${m.high.toLocaleString()}
+              </span>
+            </div>
+          }
+        >
           <LiveSlider
             label="Runs / day" value={runsPerDay} displayValue={runsPerDay.toLocaleString()}
             min={1} max={10000} step={10} onChange={setRunsPerDay}
           />
           <LiveSlider
             label="Turns / run" value={turnsPerRun}
-            displayValue={`${turnsPerRun} (${(runsPerDay * turnsPerRun).toLocaleString()} LLM calls/day)`}
+            displayValue={turnsPerRun.toLocaleString()}
+            hint={`${(runsPerDay * turnsPerRun).toLocaleString()} LLM calls/day`}
             min={1} max={30} step={1} onChange={setTurnsPerRun}
           />
           <LiveSlider
@@ -908,7 +1030,7 @@ function CostPortfolioContent({
             min={0.5} max={30} step={0.1} onChange={setRuntime}
           />
           <div className="slider-row slider-row--select">
-            <label className="text-sm text-gray-600">Primary model</label>
+            <label className="text-sm text-gray-600 block mb-1.5">Primary model</label>
             <select
               value={model}
               onChange={(e) => setModel(e.target.value)}
@@ -922,102 +1044,14 @@ function CostPortfolioContent({
           </div>
           <LiveSlider
             label="Cache hit rate" value={cacheHit} displayValue={`${cacheHit}%`}
+            hint="higher lowers cost"
             min={0} max={95} step={1} onChange={setCacheHit}
-            tone="positive"
           />
           <LiveSlider
             label="Retry rate" value={retryRate} displayValue={`${retryRate}%`}
+            hint="higher raises cost"
             min={0} max={25} step={1} onChange={setRetryRate}
-            tone="negative"
           />
-          <div
-            className={`mt-6 px-4 py-3 rounded-lg flex justify-between items-center transition-opacity ${recalculating ? "opacity-60" : ""}`}
-            style={{ background: "var(--severity-safe-bg)", border: "1px solid var(--severity-safe-border)" }}
-          >
-            <div className="flex items-center gap-2">
-              <span
-                className="w-1.5 h-1.5 rounded-full"
-                style={{ background: "var(--severity-safe)", boxShadow: "0 0 0 3px rgba(26, 158, 110, 0.15)" }}
-              />
-              <div className="text-xs text-gray-600 uppercase font-bold tracking-wider">{recalculating ? "Recalculating…" : "Updated forecast"}</div>
-            </div>
-            <div className="text-2xl font-semibold mono text-gray-900">${m.low.toLocaleString()} – ${m.high.toLocaleString()}</div>
-          </div>
-        </PanelCard>
-
-        <PanelCard
-          title="If something goes wrong — worst case in dollars"
-          icon={<AlertTriangle size={14} />}
-          help="From the same engine that maps this agent's risky actions. Dollar figures are worst-case single incidents from configured breach costs."
-        >
-          {!riskCost?.worst ? (
-            <div className="text-sm text-gray-500 py-4">
-              No risky actions detected for this agent — nothing it can do has a meaningful dollar downside.
-            </div>
-          ) : (
-            <>
-              <div className="flex items-baseline gap-3">
-                <div className="mono font-bold tracking-tight leading-none" style={{ fontSize: 32, color: "var(--severity-critical, #dc2626)" }}>
-                  up to ${riskCost.worst.usd.toLocaleString()}
-                </div>
-                <div className="text-xs text-gray-500">in a single incident</div>
-              </div>
-              <div className="mt-3 text-sm text-gray-700 leading-relaxed">{riskCost.worst.scenario}</div>
-              <div className="mt-2">
-                <span
-                  className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full"
-                  style={riskCost.worst.enforced
-                    ? { background: "var(--severity-safe-bg)", color: "var(--severity-safe)", border: "1px solid var(--severity-safe-border)" }
-                    : { background: "var(--severity-critical-bg)", color: "var(--severity-critical)", border: "1px solid var(--severity-critical-border, var(--border))" }}
-                >
-                  {riskCost.worst.enforced ? "A rule already guards this" : "Nothing stops this today"}
-                </span>
-              </div>
-              {riskCost.others.length > 0 && (
-                <div className="mt-4 border-t border-dashed border-gray-100 pt-3 space-y-2">
-                  {riskCost.others.map((o, i) => (
-                    <div key={i} className="grid grid-cols-[1fr_auto] gap-3 text-xs text-gray-600 items-start">
-                      <span>{o.description}</span>
-                      <span className="mono font-semibold text-gray-900 whitespace-nowrap">up to ${o.maxUsd.toLocaleString()}</span>
-                    </div>
-                  ))}
-                </div>
-              )}
-              {costReport && (
-                <div className="mt-4 px-4 py-3 rounded-lg text-xs text-gray-600 flex items-center justify-between gap-3"
-                  style={{ background: "var(--bg-sunken)", border: "1px solid var(--border)" }}>
-                  <span>
-                    <strong className="text-gray-900">{costReport.total_unprotected} of {costReport.total_risky_actions}</strong> risky
-                    actions have no rule stopping them yet
-                    {costReport.per_incident.max_usd > 0 && (
-                      <> · combined worst case <strong className="mono text-gray-900">up to ${costReport.per_incident.max_usd.toLocaleString()}</strong> per incident</>
-                    )}
-                  </span>
-                  <Link
-                    to={`/agent/${agentId}`}
-                    className="font-medium whitespace-nowrap underline underline-offset-2"
-                    style={{ color: "var(--text-link)" }}
-                  >
-                    Review guardrails
-                  </Link>
-                </div>
-              )}
-              {(costReport?.assumptions?.length ?? 0) > 0 && (
-                <div className="mt-3 pt-3 border-t border-dashed border-gray-100">
-                  <div className="text-[10px] font-bold uppercase tracking-wider text-gray-400 mb-1.5">
-                    How these dollars are computed
-                  </div>
-                  <ul className="space-y-1">
-                    {costReport!.assumptions!.map((a, i) => (
-                      <li key={i} className="text-[11px] text-gray-500 leading-relaxed pl-3 relative">
-                        <span className="absolute left-0">·</span>{a}
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              )}
-            </>
-          )}
         </PanelCard>
 
         <PanelCard title="Where the money goes" icon={<PieChart size={14} />} help="Per-call cost breakdown, rolled up to a monthly total.">
@@ -1049,23 +1083,38 @@ function CostPortfolioContent({
                   <div className="flex items-center gap-2">
                     <span className="w-2 h-2 rounded-sm" style={{ background: "var(--chart-tokens)" }} />
                     AI model usage
-                    <span className="ml-auto text-gray-900 font-semibold mono">${m.tokensUsd.toLocaleString()} ({m.tokensPct}%)</span>
+                    <span className="ml-auto flex items-baseline gap-3">
+                      <span className="text-gray-900 font-semibold mono">${m.tokensUsd.toLocaleString()}</span>
+                      <span className="mono text-right" style={{ color: "var(--ink-400)", minWidth: 34 }}>{m.tokensPct}%</span>
+                    </span>
                   </div>
                   <div className="flex items-center gap-2">
                     <span className="w-2 h-2 rounded-sm" style={{ background: "var(--chart-tools)" }} />
                     Software fees
-                    <span className="ml-auto text-gray-900 font-semibold mono">${m.toolsUsd.toLocaleString()} ({m.toolsPct}%)</span>
+                    <span className="ml-auto flex items-baseline gap-3">
+                      <span className="text-gray-900 font-semibold mono">${m.toolsUsd.toLocaleString()}</span>
+                      <span className="mono text-right" style={{ color: "var(--ink-400)", minWidth: 34 }}>{m.toolsPct}%</span>
+                    </span>
                   </div>
                   <div className="flex items-center gap-2">
                     <span className="w-2 h-2 rounded-sm" style={{ background: "var(--chart-infra)" }} />
                     Infrastructure
-                    <span className="ml-auto text-gray-900 font-semibold mono">${m.infraUsd.toLocaleString()} ({m.infraPct}%)</span>
+                    <span className="ml-auto flex items-baseline gap-3">
+                      <span className="text-gray-900 font-semibold mono">${m.infraUsd.toLocaleString()}</span>
+                      <span className="mono text-right" style={{ color: "var(--ink-400)", minWidth: 34 }}>{m.infraPct}%</span>
+                    </span>
                   </div>
                 </div>
               </div>
             )
           })()}
-          <h3 className="text-[13px] font-semibold mt-6 mb-2">Top tool calls</h3>
+          <div style={{ borderTop: "1px solid var(--line)", margin: "4px -20px 16px" }} />
+          <h3
+            className="font-semibold uppercase mb-2"
+            style={{ fontSize: "var(--fs-micro)", letterSpacing: 0.5, color: "var(--ink-400)" }}
+          >
+            Top tool calls
+          </h3>
           <table className="w-full text-xs">
             <thead>
               <tr className="border-b-2 border-gray-200 text-[11px] uppercase text-gray-500 font-bold tracking-wide">
@@ -1077,8 +1126,8 @@ function CostPortfolioContent({
             </thead>
             <tbody>
               {m.topTools.map((t, i) => (
-                <tr key={t.tool} className={i % 2 === 1 ? "bg-gray-50" : ""}>
-                  <td className="py-2 pl-2 font-medium text-gray-900">{t.tool}</td>
+                <tr key={t.tool} style={i > 0 ? { borderTop: "1px solid var(--line-soft)" } : undefined}>
+                  <td className="py-2 pl-2"><span className="tool-chip">{t.tool}</span></td>
                   <td className="py-2 text-right mono text-gray-700">{t.callsPerMonth.toLocaleString()}</td>
                   <td className="py-2 text-right mono text-gray-700">${t.costPer.toFixed(2)}</td>
                   <td className="py-2 pr-2 text-right mono font-semibold text-gray-900">${t.monthly.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>
@@ -1088,38 +1137,57 @@ function CostPortfolioContent({
           </table>
         </PanelCard>
 
-        <PanelCard title="Sensitivity — what affects cost most" icon={<Target size={14} />} help={(() => {
+        <PanelCard title="What affects cost most" icon={<Target size={14} />} help={(() => {
           const top = m.sensitivity[0]
           if (!top || top.pct <= 0) return "Each bar shows how much that input changes your forecast. Improving the top driver has the biggest accuracy payoff."
           const dollarImpact = Math.round((m.point * top.pct) / 100)
-          return `Each bar shows how much that input changes your forecast. A swing in ${top.label.toLowerCase()} moves cost by ~$${dollarImpact.toLocaleString()}/mo — improving this input has the biggest accuracy payoff.`
-        })()}>
+          return `Each bar shows how much that input changes your forecast. A swing in ${top.label.toLowerCase()} moves cost by about $${dollarImpact.toLocaleString()}/mo, so improving this input has the biggest accuracy payoff.`
+        })()} fullWidth>
           {m.sensitivity.length === 0 ? (
             <div className="text-xs text-gray-400 py-2">
-              Needs data. Sensitivity is computed by re-running this agent's forecast at ±20% per input — it appears once there's a real baseline (declare volume or run a sweep).
+              Needs data. Sensitivity is computed by re-running this agent's forecast at plus or minus 20% per input. It appears once there's a real baseline, so declare a volume or run a sweep.
             </div>
-          ) : m.sensitivity.map((s) => {
-            const tone = s.pct >= 60 ? "var(--severity-critical)"
-                      : s.pct >= 30 ? "var(--severity-high)"
-                      : "var(--severity-safe)"
-            return (
-              <div key={s.label} className="sensitivity-row">
-                <label className="text-xs text-gray-600">{s.label}</label>
-                <div className="h-2 bg-gray-100 rounded-sm overflow-hidden">
-                  <div className="h-full" style={{ width: `${s.pct}%`, background: tone }} />
-                </div>
-                <span className="text-right mono font-semibold text-xs" style={{ color: tone }}>{s.pct}%</span>
+          ) : m.sensitivity.map((s) => (
+            /* One accent, not the severity ramp: "how much this input moves
+               the forecast" is a magnitude, and bar length already says it.
+               Painting it red/amber/green borrowed the severity scale for
+               something that carries no severity. */
+            <div key={s.label} className="sensitivity-row">
+              <label className="text-xs text-gray-600">{s.label}</label>
+              <div className="h-2 rounded-sm overflow-hidden" style={{ background: "var(--line-soft)" }}>
+                <div className="h-full" style={{ width: `${s.pct}%`, background: "var(--accent)" }} />
               </div>
-            )
-          })}
+              <span className="text-right mono font-semibold text-xs" style={{ color: "var(--ink-700)" }}>{s.pct}%</span>
+            </div>
+          ))}
+          {/* Model choice sits BELOW the bars and carries no bar of its own,
+              because it is not the same kind of quantity: every row above is one
+              input moved +/-20%, this is a different product. It used to be a
+              row up there at 1500-2200%, which won the sort, fed the caption a
+              dollar figure many times the agent's own forecast, and buried the
+              real top driver. Dollars are the honest unit for a choice. */}
+          {m.modelChoice && m.modelChoice.cheapestPoint < m.modelChoice.currentPoint && (
+            <div className="mt-3 pt-3 border-t border-gray-100 text-xs text-gray-600">
+              <span className="font-semibold text-gray-700">Model choice</span> is the largest lever
+              and is not on the scale above. This agent runs{" "}
+              <strong className="mono text-gray-900">${m.modelChoice.currentPoint.toLocaleString()}</strong>/mo
+              on <span className="mono">{m.modelChoice.currentModel}</span>; the cheapest model we
+              price is <span className="mono">{m.modelChoice.cheapestModel}</span>
+              {m.modelChoice.changesProvider && m.modelChoice.cheapestProvider
+                ? ` (${m.modelChoice.cheapestProvider}, a different provider)` : ""} at{" "}
+              <strong className="mono text-gray-900">${m.modelChoice.cheapestPoint.toLocaleString()}</strong>/mo.
+              <span className="text-gray-400"> Cheaper models are not equivalent. This is the size
+              of the choice, not a recommendation.</span>
+            </div>
+          )}
         </PanelCard>
 
-        <PanelCard title="30-day actuals + 90-day projection" icon={<TrendingUp size={14} />} help="Solid line = observed daily LLM token cost from live traces — tool and infrastructure costs aren't in these traces, so the forecast (which includes them) can sit above the line. Shaded band = forward forecast range." fullWidth>
+        <PanelCard title="30-day actuals + 90-day projection" icon={<TrendingUp size={14} />} help="Solid line = observed daily LLM token cost from live traces. Tool and infrastructure costs aren't in these traces, so the forecast (which includes them) can sit above the line. Shaded band = forward forecast range." fullWidth>
           {timeseries && timeseries.hasData ? (
             <ActualsChart data={timeseries} />
           ) : (
-            <div className="rounded-lg p-8 text-center" style={{ background: "var(--bg-sunken)", border: "1px dashed var(--border)" }}>
-              <TrendingUp size={28} className="mx-auto text-gray-400" />
+            <div className="rounded-lg p-8 text-center" style={{ background: "var(--cyan-tint)", border: "1px dashed var(--cyan-ring)" }}>
+              <TrendingUp size={28} className="mx-auto" style={{ color: "var(--cyan-ink)" }} />
               <div className="mt-3 text-sm font-semibold text-gray-700">Awaiting live data</div>
               <p className="mt-1 text-xs text-gray-500 max-w-md mx-auto leading-relaxed">
                 The actuals-vs-forecast view populates once live LLM traces accumulate. Connect production traces via the SDK's <span className="mono">wrap_llm()</span> helper, or import from LangSmith/LangFuse, to backfill the past 30 days.
@@ -1135,7 +1203,7 @@ function CostPortfolioContent({
           )}
         </PanelCard>
 
-        <PanelCard title="Fit it to a budget" icon={<Shield size={14} />} help="Enter your monthly budget. If the agent doesn't fit, we show the honest ways to close the gap — each with its trade-off. We rank options; you decide.">
+        <PanelCard title="Fit it to a budget" icon={<Shield size={14} />} help="Enter your monthly budget. If the agent doesn't fit, we show the honest ways to close the gap, each with its trade-off. We rank options; you decide.">
           <div className="flex items-center gap-3 mb-3">
             <label className="text-sm text-gray-600 whitespace-nowrap">Monthly budget</label>
             <div className="relative flex-1">
@@ -1165,7 +1233,7 @@ function CostPortfolioContent({
             <div className="text-[11px] text-gray-500 mb-3">
               The spend alert tracks measured LLM token spend only. This forecast also includes about{" "}
               <span className="mono">${(((m.toolsUsd ?? 0) + (m.infraUsd ?? 0))).toLocaleString()}/mo</span> of tool and
-              infrastructure costs that per-call capture can't see — total spend runs that much above what the alert watches.
+              infrastructure costs that per-call capture can't see, so total spend runs that much above what the alert watches.
             </div>
           )}
 
@@ -1174,12 +1242,17 @@ function CostPortfolioContent({
             <div className="text-xs text-gray-600 mb-3">
               Spent <span className="mono font-semibold text-gray-900">${savedBudget.monthToDateUsd.toLocaleString()}</span> of
               your <span className="mono">${savedBudget.budget.toLocaleString()}</span> alert budget this month
-              {savedBudget.pctUsed != null && <> (<strong className={savedBudget.pctUsed >= (savedBudget.alertThresholdPct ?? 80) ? "" : "text-gray-900"} style={savedBudget.pctUsed >= (savedBudget.alertThresholdPct ?? 80) ? { color: "var(--severity-critical, #dc2626)" } : undefined}>{savedBudget.pctUsed}%</strong>)</>}.
+              {savedBudget.pctUsed != null && <> (<strong className={savedBudget.pctUsed >= (savedBudget.alertThresholdPct ?? 80) ? "" : "text-gray-900"} style={savedBudget.pctUsed >= (savedBudget.alertThresholdPct ?? 80) ? { color: "var(--severity-critical, var(--critical))" } : undefined}>{savedBudget.pctUsed}%</strong>)</>}.
               {savedBudget.alertThresholdPct != null && <span className="text-gray-400"> Slack alert at {savedBudget.alertThresholdPct}%.</span>}
             </div>
           )}
 
-          {budgetFit && (
+          {budgetFit && budgetFit.available === false ? (
+            <div className="text-xs text-gray-500 px-3 py-2.5 rounded-lg" style={{ background: "var(--bg-sunken)" }}>
+              We need a forecast before we can fit a budget. Declare this agent's
+              volume above, or run a sandbox sweep.
+            </div>
+          ) : budgetFit && (
             <>
               {budgetFit.status === "under" ? (
                 <div
@@ -1188,7 +1261,7 @@ function CostPortfolioContent({
                 >
                   <Check size={15} />
                   <span>
-                    Fits — forecast <span className="mono font-semibold">${budgetFit.forecastPoint.toLocaleString()}</span> is
+                    It fits. The forecast of <span className="mono font-semibold">${budgetFit.forecastPoint.toLocaleString()}</span> is
                     <strong> ${Math.abs(budgetFit.gap).toLocaleString()} under</strong> your ${budgetFit.budget.toLocaleString()} budget.
                   </span>
                 </div>
@@ -1196,7 +1269,7 @@ function CostPortfolioContent({
                 <>
                   <div
                     className="flex items-center gap-2 text-sm px-3 py-2.5 rounded-lg mb-3"
-                    style={{ background: "var(--severity-critical-bg)", border: "1px solid var(--severity-critical-border, var(--border))", color: "var(--severity-critical, #dc2626)" }}
+                    style={{ background: "var(--severity-critical-bg)", border: "1px solid var(--severity-critical-border, var(--border))", color: "var(--severity-critical, var(--critical))" }}
                   >
                     <AlertTriangle size={15} />
                     <span>
@@ -1216,7 +1289,7 @@ function CostPortfolioContent({
                               </div>
                             )}
                             {r.riskReductionUsd ? (
-                              <div className="text-[11px] mono" style={{ color: "var(--severity-critical, #dc2626)" }}>
+                              <div className="text-[11px] mono" style={{ color: "var(--severity-critical, var(--critical))" }}>
                                 −${r.riskReductionUsd.toLocaleString()} risk
                               </div>
                             ) : null}
@@ -1233,14 +1306,14 @@ function CostPortfolioContent({
                             className="mt-2 text-xs px-3 py-1.5 rounded-md border font-medium cursor-pointer disabled:opacity-50"
                             style={{ borderColor: "var(--border)", background: "var(--card)" }}
                           >
-                            {applyingGate ? "Applying…" : "Apply — require approval"}
+                            {applyingGate ? "Applying…" : "Apply and require approval"}
                           </button>
                         )}
                       </div>
                     ))}
                   </div>
                   <div className="text-[11px] text-gray-400 mt-3">
-                    We rank options by impact and show the trade-off — we only auto-apply the guardrail (the rest are your call). Spikes above your usual rate already alert via Slack (Settings).
+                    Only the guardrail applies automatically. The rest are your call.
                   </div>
                 </>
               )}
@@ -1284,7 +1357,7 @@ function CostPortfolioContent({
             <button
               className="text-sm px-4 py-2 rounded-lg border bg-white text-gray-900 font-medium cursor-pointer"
               style={{ borderColor: "var(--border)" }}
-              onClick={() => downloadForecastCsv(displayName, m, timeseries, costReport)}
+              onClick={() => downloadForecastCsv(displayName, m, timeseries)}
             >
               Export to CSV
             </button>
@@ -1296,6 +1369,7 @@ function CostPortfolioContent({
                 agentId={agentId}
                 displayName={displayName}
                 forecast={m}
+                orgName={currentOrgName()}
                 className="text-sm px-4 py-2 rounded-lg bg-gray-900 text-white font-medium inline-flex items-center gap-2 no-underline cursor-pointer"
                 label={<><FileText size={14} /> Export CFO PDF</>}
               />

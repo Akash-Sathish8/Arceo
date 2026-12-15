@@ -3,7 +3,13 @@
  *
  * Everything here runs on data already fetched from the backend:
  *   GET /api/agents/{id}/spend-forecast  (forecast point + range + composition)
- *   GET /api/agents/{id}/cost-report     (worst-case $ + breach_scenario items)
+ *   GET /api/agents/{id}/cost-report     (breach_scenario items — names only)
+ *
+ * The dollarized worst-case exposure this file used to shape was retired on
+ * 2026-08-09 (see `pickWorstCase`'s removal): the per-incident figures were not
+ * trustworthy enough to put in front of a CFO. The cost-report is still read,
+ * but only for the *name* of the riskiest unguarded action, which drives
+ * recommendation #1 and does not depend on the dollar being right.
  *
  * Output (CFOReportData) is the only shape the PDF component reads.
  * If a CFO can't parse a string, it does not belong in this file.
@@ -65,22 +71,23 @@ export interface CFOReportData {
   topDriverMonthly: number
   topUnitCost: { label: string; value: string } | null
 
-  // Worst-case exposure
-  worstCase: {
-    usd: number
-    scenario: string
-    enforced: boolean
-  } | null
-  otherRisks: { description: string; maxUsd: number; enforced: boolean }[]
-  // Plain-English basis for the dollar figures (from the cost engine) —
-  // a CFO artifact must disclose its assumptions or it won't survive review.
-  riskAssumptions: string[]
-
   // Recommendations
   recommendedActions: string[]
 
   // Footer
   reviewBudgetCap: number
+
+  // Basis and limitations — the provenance the screen already renders
+  // (coverage banner, source badges, last-calibrated) must survive into the
+  // one artifact that leaves the building.
+  isDemo: boolean
+  basis: {
+    lastCalibrated: string | null
+    pricedModelLine: string | null
+    toolsPricedLine: string | null
+    observedDaysLine: string
+    inputProvenance: { label: string; source: string }[]
+  }
 }
 
 // ── Friendly tool names ─────────────────────────────────────────────────────
@@ -167,19 +174,80 @@ function buildWhatItDoes(tools: string[]): string {
 
 // ── Confidence translation ──────────────────────────────────────────────────
 
+// The HIGH criterion below mirrors the engine's real gate: 50 captured
+// production calls in a trailing 7-day window spanning at least 3 distinct
+// calendar days (spend_forecast.py LIVE_TRACE_MIN_CALLS /
+// LIVE_TRACE_MIN_ACTIVE_DAYS). There is no elapsed-time requirement, so the
+// copy must never promise one. Pinned by cfoReport.test.ts.
 function buildConfidenceLine(tier: "low" | "medium" | "high"): string {
   switch (tier) {
     case "low":
-      return "Low — based only on the agent's setup. No test runs yet. Tightens once we run simulations."
+      return "Low. Based only on the agent's setup, with no test runs yet. It tightens once we run simulations."
     case "medium":
-      return "Moderate — based on simulated test conversations. Tightens to high confidence after seven days of live production usage."
+      return "Moderate. Based on simulated test conversations. It reaches high confidence once we capture 50 or more production calls spanning 3 or more distinct days in a week."
     case "high":
-      return "High — based on seven or more days of live production data."
+      return "High. Based on 50 or more captured production calls spanning 3 or more distinct days in the last week."
   }
 }
 
 function confidenceBadge(tier: "low" | "medium" | "high"): { label: string; tone: "low" | "medium" | "high" } {
   return { label: tier === "low" ? "LOW" : tier === "medium" ? "MODERATE" : "HIGH", tone: tier }
+}
+
+// ── Basis and limitations ───────────────────────────────────────────────────
+
+const INPUT_LABELS: Record<string, string> = {
+  runsPerDay: "Daily volume",
+  turnsPerRun: "Work per run",
+  tokensPerCall: "AI usage per call",
+  cacheHit: "Cache rate",
+  model: "AI model",
+  toolMix: "Tool mix",
+}
+
+const SOURCE_PLAIN: Record<string, string> = {
+  declared: "assumed from your setup",
+  measured: "measured from this agent's traffic",
+  default: "industry default, not yet measured",
+  volume: "counted within your declared volume",
+}
+
+function buildBasis(forecast: MockSpend): CFOReportData["basis"] {
+  const cov = forecast.coverage
+
+  let pricedModelLine: string | null = null
+  if (cov?.declaredModel) {
+    if (cov.modelMatch === "exact" || cov.modelMatch === "prefix") {
+      pricedModelLine = `AI model priced as ${cov.pricedModel} (known rate).`
+    } else if (cov.modelMatch === "family") {
+      pricedModelLine = `AI model ${cov.declaredModel} is not in our price list; priced at ${cov.pricedModel} rates, an estimate from a related model. The real rate may differ.`
+    } else {
+      pricedModelLine = `AI model ${cov.declaredModel} is not in our price list; priced at placeholder ${cov.pricedModel} rates, an estimate that could be materially off.`
+    }
+  }
+
+  const toolsPricedLine = cov && cov.toolsTotal > 0
+    ? `${cov.toolsPriced} of ${cov.toolsTotal} tools have a known per-call price${cov.toolsPriced < cov.toolsTotal ? "; tool costs may be understated" : ""}.`
+    : null
+
+  const observedDaysLine = forecast.observedDays != null
+    ? `Based on ${forecast.observedDays} day${forecast.observedDays === 1 ? "" : "s"} of observed live traffic.`
+    : "No live production data yet: this forecast is built from the agent's setup and simulation runs."
+
+  const inputProvenance = Object.entries(forecast.inputSources ?? {})
+    .filter(([key, value]) => value != null && INPUT_LABELS[key])
+    .map(([key, value]) => ({
+      label: INPUT_LABELS[key],
+      source: SOURCE_PLAIN[value as string] ?? String(value),
+    }))
+
+  return {
+    lastCalibrated: forecast.lastCalibrated ?? null,
+    pricedModelLine,
+    toolsPricedLine,
+    observedDaysLine,
+    inputProvenance,
+  }
 }
 
 // ── Composition (already in $ + %, just relabel) ────────────────────────────
@@ -194,13 +262,13 @@ function buildComposition(forecast: MockSpend): { label: string; usd: number; pc
 
 function buildTopDriver(forecast: MockSpend): { label: string; monthly: number } {
   const top = forecast.topTools?.[0]
-  if (!top) return { label: "—", monthly: 0 }
+  if (!top) return { label: "None", monthly: 0 }
   // top.tool is shaped as "toolname.action_name"
   const toolKey = top.tool.split(".")[0]
   return { label: friendlyToolName(toolKey), monthly: top.monthly }
 }
 
-// ── Worst-case exposure ─────────────────────────────────────────────────────
+// ── Breach scenario phrasing ────────────────────────────────────────────────
 
 // CFO surfaces must not use jargon — translate the risk engine's terms into
 // plain scenario language before they reach a screen or a PDF.
@@ -226,41 +294,6 @@ function rephraseBreachScenario(item: CostReportItem): string {
   return scenario.endsWith(".") ? scenario : `${scenario}.`
 }
 
-// Exported: the Cost Portfolio's Risk × Cost panel reuses the same headline
-// pick + plain-English rephrasing as the PDF, so screen and export agree.
-export function pickWorstCase(items: CostReportItem[]): {
-  worst: CFOReportData["worstCase"]
-  others: CFOReportData["otherRisks"]
-} {
-  if (!items || items.length === 0) {
-    return { worst: null, others: [] }
-  }
-  // Prefer the highest-$ unmitigated item as the headline worst case.
-  const sorted = [...items].sort((a, b) => b.per_incident_max_usd - a.per_incident_max_usd)
-  const unmitigated = sorted.filter(i => !i.has_policy)
-  const headline = unmitigated[0] ?? sorted[0]
-
-  const others: CFOReportData["otherRisks"] = sorted
-    .filter(i => i !== headline)
-    .slice(0, 2)
-    .map(i => ({
-      description: rephraseBreachScenario(i),
-      maxUsd: i.per_incident_max_usd,
-      enforced: i.has_policy,
-    }))
-
-  return {
-    worst: headline
-      ? {
-          usd: headline.per_incident_max_usd,
-          scenario: rephraseBreachScenario(headline),
-          enforced: headline.has_policy,
-        }
-      : null,
-    others,
-  }
-}
-
 // ── Recommendations ─────────────────────────────────────────────────────────
 
 function generateRecommendations(
@@ -270,7 +303,8 @@ function generateRecommendations(
 ): string[] {
   const recs: string[] = []
 
-  // 1. Top unmitigated risk → add a rule.
+  // 1. Top unmitigated risk → add a rule. Ranked by per-incident $ purely to
+  // order the list; the figure itself is never published (retired 2026-08-09).
   const items = costReport?.items ?? []
   const unmitigated = [...items]
     .filter(i => !i.has_policy)
@@ -281,8 +315,17 @@ function generateRecommendations(
   }
 
   // 2. Spend cap = forecast point + ~35% safety margin, rounded to nearest $100.
+  // TWO mechanisms at TWO thresholds — do not merge them into one sentence again.
+  // This previously read "the agent will pause and notify if it approaches this
+  // limit", which was true of neither:
+  //   · Enforcement is a 429 rejection at 100% of the cap (`_budget_gate`,
+  //     main.py:3569-3572), not a pause on approach, and it only exists once an
+  //     `agent_budgets` row does (`_budget_caps`, :3592-3593) — hence "Once set".
+  //   · The Slack warning fires at `alert_threshold_pct` (80% default) and returns
+  //     silently when no webhook is configured (:3460-3461) — hence "Connect Slack",
+  //     stated as a condition rather than a promise.
   recs.push(
-    `Cap monthly spend at $${budgetCap.toLocaleString()} (forecast plus a safety margin that covers the upper end of our confidence range). The agent will pause and notify if it approaches this limit.`,
+    `Cap monthly spend at $${budgetCap.toLocaleString()} (forecast plus a safety margin that covers the upper end of our confidence range). Once set, Arceo stops the agent's paid model calls when it reaches the cap. Connect Slack and it will warn you earlier, at 80% by default.`,
   )
 
   // 3. Re-review with live data — only relevant while confidence is below high.
@@ -309,7 +352,6 @@ export function buildCFOReportData(args: {
 
   const composition = buildComposition(forecast)
   const topDriver = buildTopDriver(forecast)
-  const { worst, others } = pickWorstCase(costReport?.items ?? [])
 
   // Round budget cap to nearest $100, with at least 30% margin over the point estimate.
   const budgetCap = Math.max(100, Math.round((forecast.point * 1.35) / 100) * 100)
@@ -337,11 +379,10 @@ export function buildCFOReportData(args: {
       return u && u.value != null ? { label: u.label, value: u.value } : null
     })(),
 
-    worstCase: worst,
-    otherRisks: others,
-    riskAssumptions: costReport?.assumptions ?? [],
-
     recommendedActions: generateRecommendations(forecast, costReport, budgetCap),
     reviewBudgetCap: budgetCap,
+
+    isDemo: forecast.isDemo ?? false,
+    basis: buildBasis(forecast),
   }
 }
