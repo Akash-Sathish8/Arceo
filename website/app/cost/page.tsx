@@ -2,7 +2,6 @@ import type { Metadata } from "next";
 import Navbar from "@/components/Navbar";
 import Footer from "@/components/Footer";
 import Explainer from "@/components/explainer/Explainer";
-import Needs from "@/components/Needs";
 import { BudgetScene, EstimateScene, LiveScene, SandboxScene, SpikeScene } from "@/components/cost/scenes";
 
 /* What Arceo does about AI spend. Sources are listed in components/cost/scenes.tsx. */
@@ -47,12 +46,6 @@ const STEPS = [
   },
 ];
 
-const NEEDS = [
-  "Your agent added to Arceo. That gives you the first estimate.",
-  "One line in your Python code, so Arceo sees real use.",
-  "Your AI calls sent through Arceo, if you want it to stop spending at the budget.",
-];
-
 export default function CostPage() {
   return (
     <>
@@ -66,7 +59,6 @@ export default function CostPage() {
             Arceo forecasts each agent&apos;s monthly bill, sharpens the number as the agent runs, and warns you before
             it passes your budget.
           </p>
-          <Needs items={NEEDS} />
         </section>
 
         <section className="container-site pb-16 sm:pb-24">

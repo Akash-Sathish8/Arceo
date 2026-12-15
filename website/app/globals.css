@@ -179,6 +179,7 @@
 @keyframes xp-grow-x { from { transform: scaleX(var(--f0, 0)); } }
 @keyframes xp-grow-y { from { transform: scaleY(0); } }
 @keyframes xp-range { from { left: var(--l0); width: var(--w0); } }
+@keyframes xp-dash { from { stroke-dashoffset: var(--c); } }
 @keyframes xp-bar { from { transform: scaleX(0); } to { transform: scaleX(1); } }
 
 .xp-a {
