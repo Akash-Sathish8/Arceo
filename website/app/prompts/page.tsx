@@ -36,7 +36,7 @@ const STEPS = [
   },
   {
     title: "Arceo checks it",
-    body: "Arceo warns you if the prompt holds a password or asks the AI to do harm. It also shows what one use costs on each model.",
+    body: "Arceo tells you the prompt's security and cost.",
     scene: <CheckScene />,
     ms: 5500,
   },
