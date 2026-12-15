@@ -4,6 +4,12 @@ Every read that a signed-in user makes is scoped in SQL to "my org OR public
 and published", with RLS (0016) as the structural backstop. Unauthenticated
 reads run as the 'system' context, which RLS treats as full access, so the
 public helpers here filter on visibility/status explicitly and must keep doing so.
+
+Drafts are the author's alone. A prompt that was never shared (status 'draft')
+is visible only to the person who wrote it, not to the rest of their org; the
+app has always told authors "Only you can see it". The viewer is
+db.current_user (set per request from the login, or from the MCP connection);
+system work with no viewer (seed, jobs) sees every row.
 """
 
 from __future__ import annotations
@@ -13,12 +19,39 @@ import uuid
 from datetime import datetime
 from typing import Any, Optional
 
+import db
 from db import get_db
 
 _JSON_COLS = ("variables", "tools", "tests", "cost_summary", "danger_summary", "cost", "danger", "ai_check", "dismissed",
               "steps", "inputs", "outputs", "checks")
 
 PUBLIC_PRED = "visibility = 'public' AND status = 'published'"
+
+
+def draft_rule(alias: str = "p.") -> tuple[str, list]:
+    """SQL (and its args) for "a draft only shows to its author", for the current viewer.
+    Empty when there is no viewer (system work)."""
+    viewer = db.current_user.get()
+    if not viewer:
+        return "TRUE", []
+    return f"({alias}status = 'published' OR {alias}author_id = %s)", [viewer]
+
+
+def can_see_draft(row: dict) -> bool:
+    """The same rule for a row already loaded."""
+    viewer = db.current_user.get()
+    return not viewer or row.get("status") == "published" or row.get("author_id") == viewer
+
+
+def hidden_draft_ids(conn, org_id: str) -> frozenset:
+    """Ids of drafts in `org_id` the current viewer may not see (someone else's)."""
+    viewer = db.current_user.get()
+    if not viewer or not org_id:
+        return frozenset()
+    rows = conn.execute(
+        "SELECT id FROM prompts WHERE org_id = %s AND status <> 'published' "
+        "AND author_id IS DISTINCT FROM %s", (org_id, viewer)).fetchall()
+    return frozenset(r["id"] for r in rows)
 
 
 def now() -> str:
@@ -128,14 +161,15 @@ def list_prompts(org_id: str, scope: str, q: Optional[str], use_case: Optional[s
         # Rows for a ranked search: the visibility rule below still applies.
         where.append("p.id = ANY(%s)")
         args.append(list(ids))
+    rule, rule_args = draft_rule()
     if scope == "mine":
-        where.append("p.org_id = %s")
-        args.append(org_id)
+        where.append(f"p.org_id = %s AND {rule}")
+        args += [org_id, *rule_args]
     elif scope == "public":
         where.append(_PUBLIC_P)
     else:  # all: mine + public
-        where.append(f"(p.org_id = %s OR ({_PUBLIC_P}))")
-        args.append(org_id)
+        where.append(f"((p.org_id = %s AND {rule}) OR ({_PUBLIC_P}))")
+        args += [org_id, *rule_args]
     if q:
         where.append(f"({_SEEN_TITLE} ILIKE %s OR p.description ILIKE %s OR p.use_case ILIKE %s)")
         like = f"%{q}%"
@@ -159,7 +193,7 @@ def get_prompt(prompt_id: str, org_id: Optional[str]) -> Optional[dict]:
         row = conn.execute("SELECT * FROM prompts WHERE id = %s", (prompt_id,)).fetchone()
         if row is None:
             return None
-        if org_id and row["org_id"] == org_id:
+        if org_id and row["org_id"] == org_id and can_see_draft(row):
             out = hydrate(row)
             out["owned"] = True
             return out

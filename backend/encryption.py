@@ -40,6 +40,9 @@ ENCRYPTED_COLUMNS = [
     # A prompt sent to someone's coding agent is the FILLED text, so it can carry
     # their pasted content (0018).
     ("prompt_sends", "id", "text", "text_enc"),
+    # A self-registered AI app's client secret, which the OAuth SDK compares as
+    # plain text (0019).
+    ("prompt_oauth_clients", "id", "client_secret", "client_secret_enc"),
     # MED-014: a Slack incoming-webhook URL is a bearer credential in a URL. Keyed
     # on `id` (the SERIAL PK) like every entry above — backfill/rotation paginate
     # with ORDER BY <id_col> ... WHERE <id_col> = %s, so this must be the real PK,

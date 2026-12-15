@@ -89,9 +89,11 @@ def test_library_lists_more_than_a_hundred(client):
     from prompts import store
     ts = store.now()
     with get_db() as conn:
+        # Drafts show only to their author, so these are the signed-up person's own.
+        me = conn.execute("SELECT id FROM users WHERE email = %s", (a["email"],)).fetchone()["id"]
         for i in range(105):
             store.insert_prompt(conn, {
-                "id": store.new_id("pr"), "org_id": a["org_id"], "author_id": None, "author_name": "x",
+                "id": store.new_id("pr"), "org_id": a["org_id"], "author_id": me, "author_name": "x",
                 "title": f"Bulk {i}", "description": "", "use_case": "", "body": f"Bulk prompt number {i}.",
                 "variables": {}, "tools": [], "expected_output_tokens": None, "runs_per_day": None,
                 "model": None, "dismissed": [], "ai_check": None, "cost_summary": None, "danger_summary": None,

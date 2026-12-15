@@ -88,3 +88,39 @@ export function testOutcome(list: readonly PromptSend[], testId: string, earlier
   if (delivered(testId)) return "got-test"
   return earlierIds.some(delivered) ? "got-earlier" : "waiting"
 }
+
+// ── Sign in with Arceo + the Connected apps list ─────────────────────────
+//   GET    /api/prompts/connections[?all=1]       -> { connections: Connection[] }
+//   DELETE /api/prompts/connections/{id}
+//   GET    /api/oauth/requests/{id}                -> { app, returns_to }
+//   POST   /api/oauth/requests/{id}/decision {allow} -> { redirect }
+
+export interface Connection {
+  id: string
+  /** "app": signed in with Arceo (Claude, ChatGPT...). "key": a pasted connection key. */
+  kind: "app" | "key"
+  name: string
+  created_at: string
+  last_used_at: string | null
+  revoked_at: string | null
+  mine: boolean
+  /** Only in the admin's everyone view. */
+  person?: string
+}
+
+export const listConnections = (everyone = false): Promise<Connection[]> =>
+  apiFetch<Connection[] | { connections?: Connection[] }>(`/api/prompts/connections${everyone ? "?all=1" : ""}`)
+    .then((r) => unwrap(r, "connections"))
+
+export const disconnect = (id: string): Promise<void> =>
+  apiFetch<unknown>(`/api/prompts/connections/${encodeURIComponent(id)}`, { method: "DELETE" }).then(() => undefined)
+
+export interface SignInRequest { app: string; returns_to: string }
+
+export const getSignInRequest = (id: string): Promise<SignInRequest> =>
+  apiFetch<SignInRequest>(`/api/oauth/requests/${encodeURIComponent(id)}`)
+
+export const decideSignIn = (id: string, allow: boolean): Promise<{ redirect: string }> =>
+  apiFetch<{ redirect: string }>(`/api/oauth/requests/${encodeURIComponent(id)}/decision`, {
+    method: "POST", body: JSON.stringify({ allow }),
+  })

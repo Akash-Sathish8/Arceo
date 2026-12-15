@@ -25,7 +25,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
   }, [location.pathname]);
 
   // Public share pages (/p/:id prompts, /c/:id comparisons) render without app chrome.
-  const chromeless = location.pathname === "/login"
+  const chromeless = location.pathname === "/login" || location.pathname === "/connect/allow"
     || location.pathname.startsWith("/p/") || location.pathname.startsWith("/c/")
     || location.pathname.startsWith("/u/");
   if (chromeless) {

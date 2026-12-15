@@ -2,7 +2,7 @@
 
 A person fills in a prompt's blanks and presses Send. The filled text waits
 here, private to that one user, until their connected agent fetches it over
-MCP (get_sent_prompt or the `sent` prompt). Each send:
+MCP (use_prompt with no id, or the `sent` prompt). Each send:
 
   * is delivered at most once, newest first. claim_next() marks it delivered and returns it
     in one statement (UPDATE ... WHERE id = (SELECT ... FOR UPDATE SKIP LOCKED)

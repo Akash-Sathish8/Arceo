@@ -4,6 +4,7 @@
  * onboarding: one form, then straight to /prompts in a prompts workspace.
  */
 
+import { takeAfterLogin } from "@/lib/afterLogin"
 import { useState } from "react"
 import { useNavigate } from "react-router-dom"
 import { AlertCircle } from "lucide-react"
@@ -39,14 +40,14 @@ export default function PromptsAuth() {
           body: JSON.stringify({ email: email.trim(), password, name: email.split("@")[0], workspace: "prompts" }),
         })
         setToken(r.token); setUser(r.user); prime("prompts")
-        navigate("/prompts/new?example=1")
+        navigate(takeAfterLogin() ?? "/prompts/new?example=1")
       } else {
         const r = await apiFetch<AuthResponse>("/api/auth/login", {
           method: "POST", skipLogoutOn401: true, body: JSON.stringify({ email: email.trim(), password }),
         })
         setToken(r.token); setUser(r.user)
         const ws = await load()
-        navigate(ws === "prompts" ? "/prompts" : "/")
+        navigate(takeAfterLogin() ?? (ws === "prompts" ? "/prompts" : "/"))
       }
     } catch (err) {
       const msg = err instanceof Error ? err.message : ""

@@ -2376,13 +2376,18 @@ def _view(org_id: Optional[str], public_only: bool) -> tuple:
     """(pools, allow) for a viewer: their org's working prompts, then everyone's published ones."""
     from db import get_db   # imported here so the offline seed check never needs a database
 
+    from . import store
+
     with get_db() as conn:
         public = _public_pool(conn)
         if org_id and not public_only:
             mine = _org_pool(conn, org_id, public.corpus)
             own_ids = frozenset(mine.by_id)
+            # A teammate's draft is theirs alone (store.draft_rule).
+            hidden = store.hidden_draft_ids(conn, org_id)
             # An org sees its own working copy, never the public twin of it.
-            return [mine, public], (lambda e: e.public is False or e.id not in own_ids)
+            return [mine, public], (lambda e: (e.public is False and e.id not in hidden)
+                                    or (e.public is not False and e.id not in own_ids))
     return [public], (lambda e: e.public)
 
 
@@ -2520,7 +2525,7 @@ def _search_ranked(query: str, pools: list, allow) -> list:
 
 
 def search(query: str, org_id: Optional[str], scope: str = "all", limit: int = 20) -> list[str]:
-    """Ranked prompt ids for a library search box / MCP search_prompts.
+    """Ranked prompt ids for a library search box / MCP find_prompts.
 
     `scope`: "all" (own org + public), "mine" (own org only) or "public". The
     query goes through the same canonicalization as prompts ("summarize email"
