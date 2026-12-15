@@ -74,7 +74,7 @@ export default function UseModal({ promptId, title, body, variables, signedIn, o
           <button type="button" aria-label="Close" onClick={onClose} style={{ border: 0, background: "none", cursor: "pointer", color: "var(--ink-400)" }}><X size={18} /></button>
         </div>
         <p style={{ fontSize: "var(--fs-small)", color: "var(--ink-500)", marginTop: 4 }}>
-          Fill in the blanks, then copy it or open it in your AI app. What you type stays on your computer.
+          Give it your context, then copy it or open it in your AI app. What you type stays on your computer.
         </p>
         <div style={{ display: "flex", flexDirection: "column", gap: 12, marginTop: 14 }}>
           {names.map((n) => (

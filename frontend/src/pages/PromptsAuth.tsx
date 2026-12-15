@@ -74,7 +74,7 @@ export default function PromptsAuth() {
         </h1>
         <p style={{ fontSize: "var(--fs-small)", color: "var(--ink-500)", marginTop: 8, lineHeight: 1.5 }}>
           {mode === "signup"
-            ? "Free to start. Save the prompts your team uses, fill in the blanks, and send them to ChatGPT, Claude or any AI app."
+            ? "Free to start. Save the prompts your team uses, give them your context, and send them to ChatGPT, Claude or any AI app."
             : "Sign in to your prompt library."}
         </p>
         <p style={{ fontSize: "var(--fs-small)", color: "var(--ink-500)", marginTop: 8, lineHeight: 1.5 }}>

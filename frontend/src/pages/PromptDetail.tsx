@@ -1,7 +1,7 @@
 /**
  * One prompt, made obvious (2026-12-14: "a 5 year old should be able to use it").
  *
- * Using it: two big numbered steps, "1 Fill in the blanks" and "2 Send it to
+ * Using it: two big numbered steps, "1 Give it your context" and "2 Send it to
  * your AI", with the whole message one click away. Plain warnings show only
  * when something applies. Change / Share / Delete are small buttons below;
  * the cost is folded under "What it costs".
@@ -458,7 +458,7 @@ export default function PromptDetail() {
           <Warnings prompt={prompt} compact={!owned} editable={mayEdit}
             onChanged={(p) => { setPrompt(p); setDraft((d) => withServerDismissed(d, p)) }} />
           {hasBlanks && (
-            <StepCard n={1} tour="blanks" title="Fill in the blanks" hint="Type your own words in each box. They stay on your computer until you send it.">
+            <StepCard n={1} tour="blanks" title="Give it your context" hint="Type your own details in each box. They stay on your computer until you send it.">
               <BlankFields names={names} values={values} variables={prompt.variables} idPrefix="read"
                 onChange={(n, v) => setValues((cur) => ({ ...cur, [n]: v }))} />
             </StepCard>

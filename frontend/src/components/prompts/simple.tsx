@@ -7,7 +7,7 @@ import { useState } from "react"
 import { Check, X } from "lucide-react"
 import { CARD } from "@/components/prompts/ui"
 
-/** A big numbered step: "1  Fill in the blanks". */
+/** A big numbered step: "1  Give it your context". */
 export function StepCard({ n, title, hint, children, tour, done }: {
   n: number
   title: string
@@ -50,7 +50,7 @@ export function HowItWorks() {
   if (hidden) return null
   const steps = [
     { title: "Pick a prompt", body: "Find one below, or search." },
-    { title: "Fill in the blanks", body: "Type your own words in the boxes." },
+    { title: "Give it your context", body: "Type your own details in the boxes." },
     { title: "Send it to your AI", body: "ChatGPT, Claude, or copy it." },
   ]
   return (
