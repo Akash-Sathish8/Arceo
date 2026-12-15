@@ -124,3 +124,17 @@ export const decideSignIn = (id: string, allow: boolean): Promise<{ redirect: st
   apiFetch<{ redirect: string }>(`/api/oauth/requests/${encodeURIComponent(id)}/decision`, {
     method: "POST", body: JSON.stringify({ allow }),
   })
+
+// One shared, short-lived answer to "does this person have a live AI-app
+// connection?", for every Send button on a page. Cleared on connect/disconnect.
+let liveConn: { at: number; p: Promise<boolean> } | null = null
+const LIVE_CONN_TTL_MS = 60_000
+
+export function hasLiveConnection(): Promise<boolean> {
+  if (liveConn && Date.now() - liveConn.at < LIVE_CONN_TTL_MS) return liveConn.p
+  const p = listConnections().then((cs) => cs.some((c) => c.mine && !c.revoked_at), () => false)
+  liveConn = { at: Date.now(), p }
+  return p
+}
+
+export function forgetLiveConnection(): void { liveConn = null }

@@ -83,6 +83,9 @@ def _view(battle: dict, entries: list[dict], votes: list[dict], viewer_id: Optio
         row["mine"] = mine
         # Entry text stays hidden while the battle is open, so nobody can copy the leader.
         row["body"] = by_id[row["id"]]["body"] if (closed or mine) else None
+        # The warnings quote phrases from the text, so they wait too (the score stays).
+        if not (closed or mine) and isinstance(row.get("danger"), dict):
+            row["danger"] = {k: v for k, v in row["danger"].items() if k not in ("reasons", "evidence", "publish_blockers")}
     return {
         "id": battle["id"], "title": battle["title"], "task": battle["task"], "model": battle["model"],
         "status": battle["status"], "created_at": battle["created_at"], "is_creator": is_creator,

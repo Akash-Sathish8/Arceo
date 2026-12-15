@@ -18,13 +18,13 @@
  *   <SendButton promptId={p.id} title={p.title} compact hasBlanks={p.has_blanks} dangerSummary={p.danger_summary} />
  */
 
-import { useState, useSyncExternalStore } from "react"
+import { useEffect, useState, useSyncExternalStore } from "react"
 import { ChevronDown, Send } from "lucide-react"
 import { Button } from "@/components/ui/Button"
 import { toast } from "@/components/shared/Toast"
 import SendDialog from "@/components/prompts/SendDialog"
 import { isLoggedIn } from "@/lib/api"
-import { sendToAgent } from "@/lib/agentApi"
+import { hasLiveConnection, sendToAgent } from "@/lib/agentApi"
 import { importantWarnings, variablesIn } from "@/lib/promptFormat"
 import { getPrompt, getPublicPrompt, recordUse, type DangerSummary, type Prompt } from "@/lib/promptsApi"
 import {
@@ -53,6 +53,13 @@ export interface SendButtonProps {
 const TTL_MS = 5 * 60_000
 interface Entry { at: number; promise: Promise<Prompt>; value?: Prompt }
 const cache = new Map<string, Entry>()
+
+/** Drop a prompt from the cache after it changes (saved, shared, deleted), so the
+ *  next Send uses the new text rather than what was loaded before. */
+export function forgetPrompt(id: string): void {
+  cache.delete(`me:${id}`)
+  cache.delete(`public:${id}`)
+}
 
 /** Load (or reuse) a prompt. Failed loads are forgotten so the next try refetches. */
 export function loadPrompt(id: string, signedIn: boolean): Entry {
@@ -129,8 +136,16 @@ export default function SendButton({ promptId, title, compact = false, signedIn:
   const signedIn = signedInProp ?? isLoggedIn()
   const rememberedId = useSyncExternalStore(subscribeRememberedTarget, rememberedTargetId, () => null)
   const remembered = findTarget(rememberedId)
-  // A connected agent needs a signed-in person and a saved prompt.
-  const target = remembered && (remembered.kind !== "mcp" || signedIn) ? remembered : undefined
+  // "My AI app" needs a signed-in person and a live connection right now; without
+  // one the click opens the dialog instead of queueing something nobody will pick up.
+  const [connected, setConnected] = useState(false)
+  useEffect(() => {
+    if (!signedIn || remembered?.kind !== "mcp") return
+    let live = true
+    void hasLiveConnection().then((ok) => { if (live) setConnected(ok) })
+    return () => { live = false }
+  }, [signedIn, remembered?.kind])
+  const target = remembered && (remembered.kind !== "mcp" || (signedIn && connected)) ? remembered : undefined
 
   const [dialog, setDialog] = useState<{ prompt: Prompt; confirmTargetId?: string } | null>(null)
   const [busy, setBusy] = useState(false)
@@ -170,7 +185,7 @@ export default function SendButton({ promptId, title, compact = false, signedIn:
   }
 
   async function onSend() {
-    if (!promptId) return
+    if (!promptId || busy) return
     const entry = loadPrompt(promptId, signedIn)
 
     // Fast path: the prompt is already here, so everything happens inside the click.

@@ -394,6 +394,10 @@ export const runWorkflow = (id: string, inputs: Record<string, string>, model: s
 export const publishWorkflow = (id: string, visibility: "org" | "public") =>
   apiFetch<PromptWorkflow>(`${wf(id)}/publish`, { method: "POST", body: JSON.stringify({ visibility }) })
 
+/** Stop sharing. Returns null when it's someone else's (it went back to their draft). */
+export const unpublishWorkflow = (id: string) =>
+  apiFetch<PromptWorkflow | null>(`${wf(id)}/unpublish`, { method: "POST" })
+
 // ── Battles (phase 5) ────────────────────────────────────────────────────
 export interface BattleInput { label: string; values: Record<string, string> }
 

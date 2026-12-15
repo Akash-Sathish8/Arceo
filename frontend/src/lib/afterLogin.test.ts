@@ -31,3 +31,19 @@ describe("afterLogin", () => {
     expect(takeAfterLogin()).toBeNull()
   })
 })
+
+describe("afterLogin for Prompts links", () => {
+  beforeEach(() => sessionStorage.clear())
+  it("comes back to a prompt, a workflow or the library", () => {
+    for (const p of ["/prompts", "/prompts/pr_abc123", "/prompts/pr_abc123?edit=1", "/prompt-workflows/wf_1", "/prompts/connect"]) {
+      rememberAfterLogin(p)
+      expect(takeAfterLogin()).toBe(p)
+    }
+  })
+  it("refuses look-alikes", () => {
+    for (const p of ["/prompts//evil.example.com", "/prompts/a/b", "/promptsx", "/prompts?next=https://evil", "/prompts/../settings"]) {
+      rememberAfterLogin(p)
+      expect(takeAfterLogin()).toBeNull()
+    }
+  })
+})

@@ -83,7 +83,9 @@ class PromptWrite(BaseModel):
 
 
 class PublishRequest(BaseModel):
-    visibility: Visibility = "public"
+    # Sharing goes to the team or to everyone; "private" isn't sharing (it would
+    # mark the prompt published, which shows it to the whole team).
+    visibility: Literal["org", "public"] = "public"
     # Accepted and ignored: sharing no longer asks authors to accept a risk
     # rating. Older clients still send it, so it must not become a 422.
     acknowledge_risk: bool = False
@@ -324,6 +326,7 @@ def update_prompt(prompt_id: str, req: PromptWrite, user: dict = Depends(get_cur
 @router.delete("/{prompt_id}")
 def delete_prompt(prompt_id: str, user: dict = Depends(get_current_user)):
     _require_editor(user)
+    _owned(prompt_id, user)          # someone else's draft is invisible, so it can't be deleted either
     if not store.delete_prompt(prompt_id, _org(user)):
         raise HTTPException(status_code=404, detail="Prompt not found")
     return {"deleted": prompt_id}

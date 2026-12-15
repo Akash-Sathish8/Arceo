@@ -120,15 +120,17 @@ def test_a_teammate_cannot_revoke_your_connection(client):
     assert agent_tokens.resolve(made["token"])[0] is not None
 
 
-def test_viewers_can_list_but_not_create_or_send(client):
+def test_viewers_can_list_and_send_but_not_create_keys(client):
+    """Viewers can send a prompt to their own AI app (decided 2026-12-14: it changes
+    nothing shared, and they can connect an app by signing in); they still can't make keys."""
     a = signup(client, _email("viewer"))
     pid = _prompt(client, a)["id"]
     _make_viewer(a)
     assert client.get("/api/prompts/agent-tokens", headers=a["headers"]).status_code == 200
     assert client.get("/api/prompts/sends", headers=a["headers"]).status_code == 200
     assert client.post("/api/prompts/agent-tokens", headers=a["headers"], json={}).status_code == 403
-    assert client.post(f"/api/prompts/{pid}/send", headers=a["headers"], json={"values": {}}).status_code == 403
-    assert client.post("/api/prompts/sends/test", headers=a["headers"]).status_code == 403
+    assert client.post(f"/api/prompts/{pid}/send", headers=a["headers"], json={"values": {}}).status_code == 200
+    assert client.post("/api/prompts/sends/test", headers=a["headers"]).status_code == 200
 
 
 def test_active_connection_cap(client, monkeypatch):

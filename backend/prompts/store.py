@@ -172,7 +172,8 @@ def list_prompts(org_id: str, scope: str, q: Optional[str], use_case: Optional[s
         args += [org_id, *rule_args]
     if q:
         where.append(f"({_SEEN_TITLE} ILIKE %s OR p.description ILIKE %s OR p.use_case ILIKE %s)")
-        like = f"%{q}%"
+        # % and _ are wildcards in LIKE: someone searching "50%" or "my_file" means the characters.
+        like = "%" + q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
         args += [org_id, like, like, like]
     if use_case:
         where.append("p.use_case = %s")
@@ -205,6 +206,9 @@ def get_prompt(prompt_id: str, org_id: Optional[str]) -> Optional[dict]:
     v = hydrate(ver) or {}
     for k in ("title", "body", "variables", "tools", "expected_output_tokens"):
         out[k] = v.get(k, out.get(k))
+    # The author's working copy may be ahead of what they published: nothing from it
+    # (its AI check or "doesn't apply" marks) goes to people outside the team.
+    out["ai_check"], out["dismissed"] = None, []
     out["cost_summary"], out["danger_summary"] = v.get("cost"), v.get("danger")
     out["reliability"] = v.get("reliability")
     out["tests"] = None   # QA inputs are the author's; never shown to other orgs

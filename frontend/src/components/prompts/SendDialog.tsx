@@ -25,7 +25,7 @@ import { toast } from "@/components/shared/Toast"
 import { EYEBROW, FIELD, Label } from "@/components/prompts/ui"
 import { blankName, blankPlaceholder, exampleHint, fillPrompt, importantWarnings, variablesIn } from "@/lib/promptFormat"
 import { recordUse, type DangerSummary, type Prompt, type VariableSpec } from "@/lib/promptsApi"
-import { listConnections, sendToAgent } from "@/lib/agentApi"
+import { hasLiveConnection, sendToAgent } from "@/lib/agentApi"
 import {
   CONNECTED_SAY, CONNECTED_SLASH, CONNECTED_TARGET, GROUP_LABEL, GROUP_ORDER, TARGETS,
   actsOnComputer, copyText, findTarget, rememberTarget, rememberedTargetId, searchTargets, sendTo,
@@ -186,8 +186,8 @@ export default function SendDialog({ prompt, signedIn, onClose, initialValues, s
   useEffect(() => {
     if (!signedIn || !prompt.id) return
     let live = true
-    listConnections()
-      .then((cs) => { if (live) setConnected(cs.some((c) => !c.revoked_at)) })
+    hasLiveConnection()
+      .then((ok) => { if (live) setConnected(ok) })
       .catch(() => { /* no connections yet, or the server is older: just don't offer it */ })
     return () => { live = false }
   }, [signedIn, prompt.id])
@@ -241,7 +241,8 @@ export default function SendDialog({ prompt, signedIn, onClose, initialValues, s
     if (searching) return searchTargets(query, pool)
     const list = expanded ? pool : pool.filter((t) => t.popular)
     // Keep the last-used one visible even when it's not a popular one.
-    if (!expanded && lastUsable && lastUsable.group === g && !list.includes(lastUsable)) return [lastUsable, ...list]
+    // ("My AI app" has its own section above, so it never repeats down here.)
+    if (!expanded && lastUsable && lastUsable.kind !== "mcp" && lastUsable.group === g && !list.includes(lastUsable)) return [lastUsable, ...list]
     return list
   }
   const anyFound = GROUP_ORDER.some((g) => shown(g).length > 0)
@@ -269,7 +270,9 @@ export default function SendDialog({ prompt, signedIn, onClose, initialValues, s
           </div>
         </div>
         <p style={{ fontSize: "var(--fs-small)", color: "var(--ink-500)", marginTop: 10, lineHeight: 1.5 }}>
-          {confirm.name} can change files and run things on your computer. Only send it if you're happy with what it asks for.
+          {confirm.kind === "mcp"
+            ? "If your AI app can change files or run things on your computer, it may act on this. Only send it if you're happy with what it asks for."
+            : `${confirm.name} can change files and run things on your computer. Only send it if you're happy with what it asks for.`}
         </p>
         <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 14, flexDirection: mobile ? "column-reverse" : "row", justifyContent: "flex-end" }}>
           <Button variant="secondary" className={mobile ? "btn--block" : undefined} onClick={() => setConfirm(null)}>Back</Button>
