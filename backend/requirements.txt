@@ -19,7 +19,7 @@ PyYAML>=6.0
 # only as Alembic's dependency — the app does NOT use the ORM.
 psycopg[binary]>=3.1
 psycopg-pool>=3.2
-alembic>=1.18.5
+alembic>=1.20.1
 sqlalchemy>=2.0
 # SQLAlchemy pulls greenlet only on Linux/x86_64 (a platform_machine marker), so a
 # lock generated on macOS omits it and CI's --require-hashes install fails. Pin it
