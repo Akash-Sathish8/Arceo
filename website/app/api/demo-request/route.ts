@@ -114,7 +114,7 @@ export async function POST(req: Request) {
           from: EMAIL_FROM,
           to: [CONTACT_EMAIL],
           reply_to: lead.email,
-          subject: `Arceo ${heading.toLowerCase()}: ${lead.name}${lead.company ? ` (${lead.company})` : ""}`.replace(/\s+/g, " "),
+          subject: `Arceo ${heading}: ${lead.name}${lead.company ? ` (${lead.company})` : ""}`.replace(/\s+/g, " "),
           text: lines.join("\n"),
         }),
         signal: AbortSignal.timeout(8000),

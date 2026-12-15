@@ -18,9 +18,16 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 3
     steps:
-      - name: App and database
+      - name: App
         run: |
-          curl -fsS --retry 2 --retry-delay 10 --max-time 20 https://app.arceoai.app/api/ready
+          curl -fsS --retry 2 --retry-delay 10 --max-time 20 https://app.arceoai.app/api/health
+      # The database check wakes Neon, and the Free plan has 100 compute-hours a
+      # month: every 15 minutes would spend most of them. Check it once an hour.
+      - name: Database (hourly)
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ] || [ "$(date -u +%M)" -lt 15 ]; then
+            curl -fsS --retry 2 --retry-delay 20 --max-time 30 https://app.arceoai.app/api/ready
+          fi
       - name: Website
         run: |
           curl -fsS --retry 2 --retry-delay 10 --max-time 20 -o /dev/null https://arceoai.app/
