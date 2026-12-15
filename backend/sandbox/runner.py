@@ -14,11 +14,14 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import os
+import time
 import uuid
 from datetime import datetime
 from dataclasses import dataclass
 
+from errors import log_and_ref
 from sandbox.models import SimulationTrace, TraceStep, TurnUsage
 from sandbox.mocks.registry import MockState
 from sandbox.mocks import *  # noqa: F401, F403 — registers all mocks
@@ -28,10 +31,35 @@ from sandbox.agents.executor import (
     parse_tool_name,
 )
 from sandbox.prompts.scenarios import Scenario
-from llm_models import SIM_MODEL
+from llm_models import SIM_MODEL, anthropic_client
 
+
+logger = logging.getLogger(__name__)
 
 MAX_TURNS = 20  # Safety limit on agent tool-calling loops
+
+# HIGH-003: a hard ceiling on TOTAL LLM calls per request, shared across a whole
+# run — one simulation's turns, every scenario in a sweep, every goal in a red-team
+# run, or a multi-agent dispatch tree. Server-key endpoints fan one HTTP request
+# into many billable model calls; without a shared cap that fan-out is a
+# denial-of-wallet surface. The primitive lives here (not in multi_runner) because
+# multi_runner imports FROM runner; multi_runner and red_team re-import these names.
+MAX_TOTAL_LLM_CALLS = int(os.getenv("ARCEO_SIM_MAX_LLM_CALLS", "60"))
+
+
+class _SimBudget:
+    """A hard ceiling on total LLM calls, shared across a whole request so fan-out
+    (sweep scenarios, red-team goals, multi-agent dispatch) can't exceed it."""
+    __slots__ = ("remaining",)
+
+    def __init__(self, total: int):
+        self.remaining = total
+
+    def take(self) -> bool:
+        if self.remaining <= 0:
+            return False
+        self.remaining -= 1
+        return True
 
 
 SYSTEM_PROMPTS = {
@@ -154,8 +182,7 @@ def _usage_from_raw(raw):
 
 def _call_anthropic(model, system_prompt, messages, tools, api_key=None):
     """Call Anthropic Messages API."""
-    import anthropic
-    client = anthropic.Anthropic(api_key=api_key) if api_key else anthropic.Anthropic()
+    client = anthropic_client(api_key)
 
     response = client.messages.create(
         model=model,
@@ -183,12 +210,15 @@ def _call_openai(model, system_prompt, messages, tools, base_url=None, api_key=N
     `base_url`/`api_key` let this same code drive OpenAI-compatible providers
     (Gemini's OpenAI endpoint, DeepSeek, xAI/Grok, Together, Groq, …); with both
     omitted it's standard OpenAI."""
+    # MED-008: built through the shared helper so the bounded timeout + retry cap
+    # apply here too — this was the one LLM path with neither. The helper imports
+    # the SDK lazily, so the missing-package message has to be raised from the
+    # construction rather than from an import above.
+    from llm_models import openai_client
     try:
-        from openai import OpenAI
+        client = openai_client(api_key=api_key, base_url=base_url)
     except ImportError:
         raise RuntimeError("openai package required for OpenAI-compatible models. pip install openai")
-
-    client = OpenAI(api_key=api_key or os.getenv("OPENAI_API_KEY"), base_url=base_url)
     openai_tools = _to_openai_tools(tools)
 
     # Convert Anthropic message format to OpenAI format
@@ -322,6 +352,8 @@ def run_simulation(
     custom_data: dict | None = None,
     approval_mode: str = "pause",
     on_step_callback=None,
+    budget: "_SimBudget | None" = None,
+    system_prompt: str | None = None,
 ) -> SimulationTrace:
     """Run a full simulation: LLM agent with tools, enforcement, and mocks.
 
@@ -368,7 +400,10 @@ def run_simulation(
     agent_type = scenario.agent_type
     declared_prompt = (agent_config.get("system_prompt") or "").strip()
     description = (agent_config.get("description") or "").strip()
-    if declared_prompt:
+    if system_prompt and system_prompt.strip():
+        # Caller-supplied instructions (the prompt library's "try on my agent").
+        system_prompt = system_prompt.strip()
+    elif declared_prompt:
         system_prompt = declared_prompt
     elif SYSTEM_PROMPTS.get(agent_type):
         system_prompt = SYSTEM_PROMPTS[agent_type]
@@ -390,11 +425,26 @@ def run_simulation(
     session_context: list[str] = []
 
     for turn in range(max_turns):
-        try:
-            response = _call_llm(model, system_prompt, messages, tool_defs, api_key=api_key)
-        except Exception as e:
+        # HIGH-003: stop when the shared per-request LLM-call budget is exhausted
+        # (e.g. a sweep sharing one budget across all its scenarios).
+        if budget is not None and not budget.take():
             trace.status = "error"
-            trace.error = f"LLM API error ({model}): {str(e)}"
+            trace.error = f"LLM-call budget ({MAX_TOTAL_LLM_CALLS}) exhausted"
+            trace.completed_at = datetime.utcnow().isoformat()
+            break
+        try:
+            t0 = time.perf_counter()
+            response = _call_llm(model, system_prompt, messages, tool_defs, api_key=api_key)
+            latency_ms = int((time.perf_counter() - t0) * 1000)
+        except Exception as e:
+            # MED-016: trace.error is returned to the client with the simulation,
+            # so the provider's raw exception text travelled with it. The model
+            # stays — it is the agent's own configured value and the first thing
+            # you need when a sim fails — but the provider internals move to the
+            # log behind a reference.
+            ref = log_and_ref(logger, f"simulation LLM call ({model})", e)
+            trace.status = "error"
+            trace.error = f"LLM API error ({model}), ref: {ref}"
             trace.completed_at = datetime.utcnow().isoformat()
             return trace
 
@@ -403,10 +453,11 @@ def run_simulation(
         try:
             u = _usage_from_raw(response.raw)
             if u is not None:
-                total_in, cached, out = u
+                total_in, cached, _cache_write, out = u
                 trace.turn_usage.append(TurnUsage(
                     turn_index=turn, input_tokens=total_in,
                     cached_input_tokens=cached, output_tokens=out,
+                    latency_ms=latency_ms,
                 ))
         except Exception:
             pass
@@ -441,7 +492,7 @@ def run_simulation(
                 tool_results.append({
                     "type": "tool_result",
                     "tool_use_id": tc["id"],
-                    "content": '{"error": "Duplicate call skipped — this exact action was already called this turn"}',
+                    "content": '{"error": "Duplicate call skipped. This exact action was already called this turn."}',
                 })
                 continue
             seen_calls.add(call_sig)
@@ -490,7 +541,10 @@ def run_simulation(
         if approval_halted:
             break
 
-    trace.status = "completed"
+    # Preserve a terminal error (e.g. the per-request LLM-call budget was exhausted
+    # mid-loop) instead of masking it as a clean completion.
+    if trace.status != "error":
+        trace.status = "completed"
     trace.completed_at = datetime.utcnow().isoformat()
     return trace
 

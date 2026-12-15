@@ -7,7 +7,7 @@ step summary, and exits non-zero if the verdict is "fail".
 
 Env vars (set by action.yml):
     ARCEO_API_KEY       — required, X-API-Key header value
-    ARCEO_API_URL       — base URL (default https://api.arceo.dev)
+    ARCEO_API_URL       — base URL of your Arceo instance (REQUIRED, no default)
     ARCEO_THRESHOLD     — blast-radius cutoff (default 60)
     ARCEO_COMMENT_MODE  — "pr-comment" | "none"
     ARCEO_PATHS         — comma-separated file extensions
@@ -25,14 +25,19 @@ import json
 import os
 import subprocess
 import sys
+import urllib.error
+import urllib.request
 from pathlib import Path
-
-import httpx
 
 # ── Config ────────────────────────────────────────────────────────────────
 
 API_KEY = os.environ.get("ARCEO_API_KEY", "").strip()
-API_URL = os.environ.get("ARCEO_API_URL", "https://api.arceo.dev").rstrip("/")
+# No default. `https://api.arceo.dev` used to sit here and that host has never
+# existed — it is delegated to Route 53 with no A/AAAA/CNAME record at all — so
+# the out-of-box experience was a DNS failure against a hostname we published.
+# An empty value is caught explicitly below with an instruction; a dead default
+# just fails somewhere further in with a confusing message.
+API_URL = os.environ.get("ARCEO_API_URL", "").strip().rstrip("/")
 THRESHOLD = int(os.environ.get("ARCEO_THRESHOLD", "60"))
 COMMENT_MODE = os.environ.get("ARCEO_COMMENT_MODE", "pr-comment")
 PATHS = [p.strip() for p in os.environ.get("ARCEO_PATHS", ".py,.ts,.tsx,.js,.jsx,.mjs").split(",") if p.strip()]
@@ -135,22 +140,51 @@ def call_scan(files: list[dict]) -> dict:
 
     headers = {"X-API-Key": API_KEY, "Content-Type": "application/json"}
     body = {"files": files, "threshold": THRESHOLD}
+
+    # ⚠️ Check this BEFORE building the request. `urllib.request.Request()` in
+    # _post_json sits outside its own try, and on a relative URL it raises
+    # ValueError("unknown url type: '/api/scan'") — which `except TransportError`
+    # does not catch. That surfaced as an unhandled Python traceback in the
+    # CUSTOMER's CI logs.
+    #
+    # And empty is not hypothetical: a workflow that passes
+    # `api-url: ${{ secrets.ARCEO_API_URL }}` with the secret unset supplies an
+    # explicit empty string, which GitHub does NOT backfill with the action's
+    # default. So the documented wiring produced exactly this case.
+    if not API_URL.startswith(("http://", "https://")):
+        print(
+            "::error::ARCEO_API_URL is not set to an absolute http(s) URL "
+            f"(got {API_URL!r}). Point the action's `api-url` input at your Arceo "
+            "instance. Note that passing `api-url: ${{ secrets.ARCEO_API_URL }}` "
+            "with the secret unset sends an empty string, which does NOT fall "
+            "back to the action default.",
+            file=sys.stderr,
+        )
+        sys.exit(1)
+
     url = f"{API_URL}/api/scan"
 
     try:
-        with httpx.Client(timeout=120.0) as client:
-            resp = client.post(url, headers=headers, json=body)
-    except httpx.HTTPError as e:
-        print(f"::error::Failed to reach Arceo at {url}: {e}", file=sys.stderr)
+        status, text = _post_json(url, headers, body, timeout=120.0)
+    except TransportError as e:
+        print(f"::error::Failed to reach Arceo at {url}: {_clean_cmd(e)}", file=sys.stderr)
         sys.exit(1)
 
-    if resp.status_code == 401:
+    if status == 401:
         print("::error::API key rejected by Arceo (401). Check ARCEO_API_KEY secret.", file=sys.stderr)
         sys.exit(1)
-    if resp.status_code != 200:
-        print(f"::error::Arceo returned {resp.status_code}: {resp.text[:500]}", file=sys.stderr)
+    if status != 200:
+        print(f"::error::Arceo returned {status}: {_clean_cmd(text[:500])}", file=sys.stderr)
         sys.exit(1)
-    return resp.json()
+    try:
+        return json.loads(text)
+    except json.JSONDecodeError:
+        # httpx's resp.json() raised here too, but as an unhandled traceback in the
+        # customer's log. A 200 carrying non-JSON means something sits in front of
+        # the API (proxy, captive portal, error page) — say so plainly.
+        print(f"::error::Arceo returned a non-JSON 200 response: {_clean_cmd(text[:300])}",
+              file=sys.stderr)
+        sys.exit(1)
 
 
 # ── Markdown report ───────────────────────────────────────────────────────
@@ -167,6 +201,61 @@ VERDICT_BADGE = {
     "warn": "⚠️ **WARN**",
     "fail": "🛑 **FAIL**",
 }
+
+
+def _clean_cmd(s) -> str:
+    """Strip CR/LF so untrusted text (a response body, a scanned agent name) in a
+    ::error::/::warning:: line can't inject a second workflow command (LOW-012)."""
+    return str(s).replace("\r", " ").replace("\n", " ")
+
+
+class TransportError(Exception):
+    """The request never got an HTTP response (DNS, TCP, TLS, timeout)."""
+
+
+def _post_json(url: str, headers: dict, payload: dict, timeout: float) -> tuple[int, str]:
+    """POST JSON and return `(status_code, body_text)`.
+
+    MED-018: this replaces httpx so the action has ZERO third-party dependencies.
+    It runs inside the CUSTOMER's CI, holding their Arceo API key and a
+    GITHUB_TOKEN, and `pip install httpx` there resolved whatever the index served
+    at that moment — an unpinned, unhashed install is a supply-chain foothold in
+    someone else's pipeline, for a package we use to make two JSON POSTs. Stdlib
+    removes the install step entirely rather than pinning a transitive tree that
+    someone then has to keep refreshing.
+
+    urllib raises HTTPError on 4xx/5xx where httpx returns a response, so that is
+    normalised back here — every existing call site branches on the status code and
+    should not have to care. Genuine transport failures raise TransportError, which
+    is the case the callers already handle separately. TLS verification is urllib's
+    default (`ssl.create_default_context`); it is not weakened anywhere.
+    """
+    body = json.dumps(payload).encode()
+    # httpx set Content-Type automatically for `json=`; urllib does not. Defaulting
+    # it here (rather than at each call site) is what keeps the GitHub API call
+    # correct — that one never set the header explicitly because it never had to.
+    req = urllib.request.Request(
+        url, data=body, method="POST",
+        headers={"Content-Type": "application/json", **headers,
+                 "Content-Length": str(len(body))},
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            return resp.status, resp.read().decode("utf-8", "replace")
+    except urllib.error.HTTPError as e:
+        # A real HTTP response that happened to be an error status.
+        return e.code, e.read().decode("utf-8", "replace")
+    except Exception as e:  # URLError, socket.timeout, ssl.SSLError, ...
+        raise TransportError(str(e)) from e
+
+
+def _md(s) -> str:
+    """Escape markdown/table metacharacters in untrusted values before embedding
+    them in a PR comment (LOW-013): pipes break tables, backticks break code spans,
+    and CR/LF break list/table structure. Scanned repo file paths + agent names
+    flow through here, so a crafted repo can't inject markdown into the comment."""
+    return (str(s).replace("\\", "\\\\").replace("`", "\\`")
+            .replace("|", "\\|").replace("\r", " ").replace("\n", " "))
 
 
 def render_markdown(result: dict) -> str:
@@ -187,6 +276,20 @@ def render_markdown(result: dict) -> str:
     )
     lines.append("")
 
+    # Coverage caveat: files the scanner couldn't read at all. Shown even on a
+    # pass — a clean verdict over unread files is exactly the false assurance the
+    # gate exists to avoid.
+    unscannable = summary.get("unscannable_files", 0)
+    if unscannable:
+        paths = summary.get("unscannable_paths") or []
+        shown = ", ".join(f"`{_md(p)}`" for p in paths[:5])
+        more = f" (+{len(paths) - 5} more)" if len(paths) > 5 else ""
+        lines.append(
+            f"⚠️ **{unscannable} file(s) could not be scanned** — this verdict does "
+            f"not cover them: {shown}{more}"
+        )
+        lines.append("")
+
     # Why the build failed — the gate fails on distrust signals (critical chains,
     # opaque/unclassifiable capability, arbitrary code execution), NOT on raw
     # blast radius. A powerful-but-honest agent WARNs. Make the reason actionable.
@@ -194,7 +297,7 @@ def render_markdown(result: dict) -> str:
     if verdict == "fail" and fail_reasons:
         lines.append("**Why this failed:**")
         for r in fail_reasons:
-            lines.append(f"- {r}")
+            lines.append(f"- {_md(r)}")
         lines.append("")
     elif verdict == "warn":
         lines.append(
@@ -210,7 +313,7 @@ def render_markdown(result: dict) -> str:
     for agent in agents:
         br = agent.get("blast_radius", {})
         score = br.get("score", 0)
-        lines.append(f"### `{agent['file']}` — `{agent['name']}`  ·  score **{score} / 100**")
+        lines.append(f"### `{_md(agent['file'])}` — `{_md(agent['name'])}`  ·  score **{score} / 100**")
         lines.append("")
 
         # Risk-label counts row
@@ -233,8 +336,8 @@ def render_markdown(result: dict) -> str:
             lines.append("| Severity | Chain | Why it matters |")
             lines.append("|---|---|---|")
             for c in chains:
-                sev = SEVERITY_BADGE.get(c["severity"], c["severity"])
-                lines.append(f"| {sev} | **{c['name']}** | {c['description']} |")
+                sev = SEVERITY_BADGE.get(c["severity"], _md(c["severity"]))
+                lines.append(f"| {sev} | **{_md(c['name'])}** | {_md(c['description'])} |")
             lines.append("")
         else:
             lines.append("_No dangerous chains detected for this agent._")
@@ -242,7 +345,9 @@ def render_markdown(result: dict) -> str:
 
     # Footer
     lines.append("---")
-    lines.append("_Posted by [Arceo Agent Security](https://arceo.dev). Tune the threshold or comment-mode in your workflow inputs._")
+    # arceo.dev has no DNS records; arceo.io is the canonical site (it is what
+    # the marketing site sets as its canonical/og:url) and it resolves.
+    lines.append("_Posted by [Arceo Agent Security](https://arceo.io). Tune the threshold or comment-mode in your workflow inputs._")
     return "\n".join(lines)
 
 
@@ -268,19 +373,19 @@ def post_pr_comment(body: str) -> None:
         return
     url = f"{GITHUB_API_URL}/repos/{GITHUB_REPOSITORY}/issues/{pr}/comments"
     try:
-        with httpx.Client(timeout=30.0) as client:
-            resp = client.post(
-                url,
-                headers={
-                    "Authorization": f"Bearer {GITHUB_TOKEN}",
-                    "Accept": "application/vnd.github+json",
-                },
-                json={"body": body},
-            )
-        if resp.status_code not in (200, 201):
-            print(f"::warning::PR comment failed ({resp.status_code}): {resp.text[:300]}", file=sys.stderr)
-    except httpx.HTTPError as e:
-        print(f"::warning::PR comment request failed: {e}", file=sys.stderr)
+        status, text = _post_json(
+            url,
+            {
+                "Authorization": f"Bearer {GITHUB_TOKEN}",
+                "Accept": "application/vnd.github+json",
+            },
+            {"body": body},
+            timeout=30.0,
+        )
+        if status not in (200, 201):
+            print(f"::warning::PR comment failed ({status}): {_clean_cmd(text[:300])}", file=sys.stderr)
+    except TransportError as e:
+        print(f"::warning::PR comment request failed: {_clean_cmd(e)}", file=sys.stderr)
 
 
 # ── Main ──────────────────────────────────────────────────────────────────
@@ -313,7 +418,7 @@ def main() -> int:
     verdict = summary.get("verdict", "pass")
     if verdict == "fail":
         reasons = "; ".join(summary.get("fail_reasons", [])) or "distrust signal"
-        print(f"::error::Arceo verdict: FAIL — {reasons}", file=sys.stderr)
+        print(f"::error::Arceo verdict: FAIL — {_clean_cmd(reasons)}", file=sys.stderr)
         return 1
     if verdict == "warn":
         print(f"::warning::Arceo verdict: WARN (blast radius {summary.get('max_blast_radius', 0)} "

@@ -26,13 +26,14 @@ interface Agent {
 }
 
 const NAV_ITEMS = [
-  { label: "Agents", to: "/", icon: <LayoutDashboard size={14} /> },
-  { label: "Spend", to: "/spend", icon: <Banknote size={14} /> },
+  { label: "Home", to: "/", icon: <LayoutDashboard size={14} /> },
+  { label: "Your AI tools", to: "/agents", icon: <LayoutDashboard size={14} /> },
+  { label: "Spending", to: "/spend", icon: <Banknote size={14} /> },
   { label: "Workflows", to: "/workflows", icon: <GitBranch size={14} /> },
-  { label: "Sandbox", to: "/sandbox", icon: <FlaskConical size={14} /> },
-  { label: "History", to: "/history", icon: <Clock size={14} /> },
-  { label: "Compare", to: "/compare", icon: <GitCompare size={14} /> },
-  { label: "Approvals", to: "/approvals", icon: <CheckSquare size={14} /> },
+  { label: "Test runs", to: "/sandbox", icon: <FlaskConical size={14} /> },
+  { label: "Activity log", to: "/history", icon: <Clock size={14} /> },
+  { label: "Rule changes", to: "/compare", icon: <GitCompare size={14} /> },
+  { label: "Waiting for your OK", to: "/approvals", icon: <CheckSquare size={14} /> },
   { label: "Settings", to: "/settings", icon: <Settings size={14} /> },
 ];
 
@@ -132,7 +133,6 @@ export default function CommandPalette() {
             style={{
               backgroundColor: "var(--card)",
               borderRadius: 12,
-              border: "1px solid var(--line)",
               boxShadow: "var(--shadow-lg)",
               overflow: "hidden",
             }}
@@ -212,7 +212,7 @@ export default function CommandPalette() {
               <Command.Group>
                 <div style={groupHeadingStyle}>Quick Actions</div>
                 {[
-                  { label: "Connect new agent", to: "/?connect=true", icon: <Plus size={14} /> },
+                  { label: "Connect new agent", to: "/agents?connect=true", icon: <Plus size={14} /> },
                   { label: "Run simulation", to: "/sandbox", icon: <FlaskConical size={14} /> },
                 ].map((action) => (
                   <Command.Item

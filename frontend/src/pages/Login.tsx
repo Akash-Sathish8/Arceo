@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef } from 'react'
+import { takeAfterLogin } from '@/lib/afterLogin'
 import { useNavigate } from 'react-router-dom'
 import { Shield, ArrowRight, ArrowLeft, Check, Eye, EyeOff, AlertCircle } from 'lucide-react'
 import { apiFetch, setToken, setUser } from '@/lib/api'
@@ -67,7 +68,7 @@ const AGENT_TYPE_TEMPLATES: Record<string, AgentTemplate> = {
 }
 
 const PREVIEW_BARS: [string, string, string][] = [
-  ['Moves Money',   '#dc2626', '55%'],
+  ['Moves Money',   'var(--critical)', '55%'],
   ['Touches PII',   '#b45309', '40%'],
   ['Deletes Data',  '#374151', '30%'],
   ['Sends External','#6b7280', '20%'],
@@ -95,12 +96,12 @@ const GRAPH_NODES: GraphNode[] = [
   { id: 2,  xPct: 88, yPct: 83, r: 26, type: 'large',  fill: '#111827',                        label: 'Database',     opacity: 0.88, driftXAmp: 14, driftXFreq: 0.70, driftXPhase: 1.0, driftYAmp: 17, driftYFreq: 1.02, driftYPhase: 0.7 },
   { id: 3,  xPct: 9,  yPct: 85, r: 26, type: 'large',  fill: '#111827',                        label: 'Email',        opacity: 0.88, driftXAmp: 20, driftXFreq: 0.88, driftXPhase: 2.3, driftYAmp: 14, driftYFreq: 0.75, driftYPhase: 1.8 },
   // Medium nodes (r=16, 32px diameter) — white fill, 2px stroke
-  { id: 4,  xPct: 27, yPct: 7,  r: 16, type: 'medium', fill: '#ffffff', stroke: '#9ca3af', strokeWidth: 1.5, opacity: 0.80, driftXAmp: 17, driftXFreq: 1.02, driftXPhase: 0.8, driftYAmp: 20, driftYFreq: 0.82, driftYPhase: 3.0 },
-  { id: 5,  xPct: 67, yPct: 18, r: 16, type: 'medium', fill: '#ffffff', stroke: '#9ca3af', strokeWidth: 1.5, opacity: 0.78, driftXAmp: 21, driftXFreq: 0.75, driftXPhase: 1.5, driftYAmp: 16, driftYFreq: 0.98, driftYPhase: 0.3 },
-  { id: 6,  xPct: 93, yPct: 42, r: 16, type: 'medium', fill: '#ffffff', stroke: '#9ca3af', strokeWidth: 1.5, opacity: 0.82, driftXAmp: 15, driftXFreq: 0.88, driftXPhase: 2.8, driftYAmp: 19, driftYFreq: 0.68, driftYPhase: 1.1 },
-  { id: 7,  xPct: 78, yPct: 63, r: 16, type: 'medium', fill: '#ffffff', stroke: '#9ca3af', strokeWidth: 1.5, opacity: 0.76, driftXAmp: 18, driftXFreq: 0.80, driftXPhase: 0.2, driftYAmp: 15, driftYFreq: 1.08, driftYPhase: 2.5 },
-  { id: 8,  xPct: 30, yPct: 87, r: 16, type: 'medium', fill: '#ffffff', stroke: '#9ca3af', strokeWidth: 1.5, opacity: 0.80, driftXAmp: 22, driftXFreq: 0.65, driftXPhase: 1.7, driftYAmp: 14, driftYFreq: 0.88, driftYPhase: 0.9 },
-  { id: 9,  xPct: 5,  yPct: 53, r: 16, type: 'medium', fill: '#ffffff', stroke: '#9ca3af', strokeWidth: 1.5, opacity: 0.82, driftXAmp: 16, driftXFreq: 0.93, driftXPhase: 3.2, driftYAmp: 21, driftYFreq: 0.72, driftYPhase: 1.4 },
+  { id: 4,  xPct: 27, yPct: 7,  r: 16, type: 'medium', fill: 'var(--cyan-tint)', stroke: 'var(--cyan-ring)', strokeWidth: 1.5, opacity: 0.80, driftXAmp: 17, driftXFreq: 1.02, driftXPhase: 0.8, driftYAmp: 20, driftYFreq: 0.82, driftYPhase: 3.0 },
+  { id: 5,  xPct: 67, yPct: 18, r: 16, type: 'medium', fill: 'var(--cyan-tint)', stroke: 'var(--cyan-ring)', strokeWidth: 1.5, opacity: 0.78, driftXAmp: 21, driftXFreq: 0.75, driftXPhase: 1.5, driftYAmp: 16, driftYFreq: 0.98, driftYPhase: 0.3 },
+  { id: 6,  xPct: 93, yPct: 42, r: 16, type: 'medium', fill: 'var(--cyan-tint)', stroke: 'var(--cyan-ring)', strokeWidth: 1.5, opacity: 0.82, driftXAmp: 15, driftXFreq: 0.88, driftXPhase: 2.8, driftYAmp: 19, driftYFreq: 0.68, driftYPhase: 1.1 },
+  { id: 7,  xPct: 78, yPct: 63, r: 16, type: 'medium', fill: 'var(--cyan-tint)', stroke: 'var(--cyan-ring)', strokeWidth: 1.5, opacity: 0.76, driftXAmp: 18, driftXFreq: 0.80, driftXPhase: 0.2, driftYAmp: 15, driftYFreq: 1.08, driftYPhase: 2.5 },
+  { id: 8,  xPct: 30, yPct: 87, r: 16, type: 'medium', fill: 'var(--cyan-tint)', stroke: 'var(--cyan-ring)', strokeWidth: 1.5, opacity: 0.80, driftXAmp: 22, driftXFreq: 0.65, driftXPhase: 1.7, driftYAmp: 14, driftYFreq: 0.88, driftYPhase: 0.9 },
+  { id: 9,  xPct: 5,  yPct: 53, r: 16, type: 'medium', fill: 'var(--cyan-tint)', stroke: 'var(--cyan-ring)', strokeWidth: 1.5, opacity: 0.82, driftXAmp: 16, driftXFreq: 0.93, driftXPhase: 3.2, driftYAmp: 21, driftYFreq: 0.72, driftYPhase: 1.4 },
   // Small nodes (r=9, 18px diameter) — light gray fill, thin stroke
   { id: 10, xPct: 4,  yPct: 30, r: 9,  type: 'small',  fill: '#f3f4f6', stroke: '#d1d5db', strokeWidth: 1, opacity: 0.80, driftXAmp: 20, driftXFreq: 1.05, driftXPhase: 0.4, driftYAmp: 16, driftYFreq: 0.80, driftYPhase: 2.8 },
   { id: 11, xPct: 46, yPct: 4,  r: 9,  type: 'small',  fill: '#f3f4f6', stroke: '#d1d5db', strokeWidth: 1, opacity: 0.72, driftXAmp: 18, driftXFreq: 0.88, driftXPhase: 1.2, driftYAmp: 19, driftYFreq: 1.00, driftYPhase: 0.6 },
@@ -188,7 +189,7 @@ function NodeChip({ label, r }: { label: string; r: number }) {
         x={-chipWidth / 2} y={yTop}
         width={chipWidth} height={chipHeight}
         rx={4}
-        fill="white" stroke="#e5e7eb" strokeWidth={1}
+        fill="white" stroke="var(--line)" strokeWidth={1}
       />
       <text
         x={0} y={yTop + chipHeight / 2}
@@ -203,21 +204,16 @@ function NodeChip({ label, r }: { label: string; r: number }) {
   )
 }
 
-// ── Arceo logo (5-node "A") ────────────────────────────────────────────────
+// ── Arceo logo — the broken O with the teal dash (brand mark) ──────────────
 
-function ShieldLogo({ size = 52, color = "#111827" }: { size?: number; color?: string } = {}) {
+function ShieldLogo({ size = 52, color }: { size?: number; color?: string } = {}) {
+  // Explicit color (e.g. "#fff" on a dark tile) recolours the ring; the
+  // dash stays teal — it reads on both light and dark chrome.
+  const ring = color ?? "#63D2E0"
   return (
     <svg width={size} height={size} viewBox="0 0 32 32" fill="none" aria-hidden="true">
-      <line x1="16" y1="5"  x2="10" y2="18" stroke={color} strokeWidth="2" strokeLinecap="round" />
-      <line x1="16" y1="5"  x2="22" y2="18" stroke={color} strokeWidth="2" strokeLinecap="round" />
-      <line x1="10" y1="18" x2="22" y2="18" stroke={color} strokeWidth="2" strokeLinecap="round" />
-      <line x1="10" y1="18" x2="5"  y2="27" stroke={color} strokeWidth="2" strokeLinecap="round" />
-      <line x1="22" y1="18" x2="27" y2="27" stroke={color} strokeWidth="2" strokeLinecap="round" />
-      <circle cx="16" cy="5"  r="2.5" fill={color} />
-      <circle cx="10" cy="18" r="2.5" fill={color} />
-      <circle cx="22" cy="18" r="2.5" fill={color} />
-      <circle cx="5"  cy="27" r="2.5" fill={color} />
-      <circle cx="27" cy="27" r="2.5" fill={color} />
+      <path d="M7.39 12.81 A10.6 10.6 0 1 1 7.39 19.19" stroke={ring} strokeWidth="4.4" />
+      <rect x="2.2" y="13.8" width="6.3" height="4.4" fill="#13B7A3" />
     </svg>
   )
 }
@@ -281,7 +277,7 @@ function NodeGraph() {
           key={i}
           data-edge={String(i)}
           x1="0" y1="0" x2="0" y2="0"
-          stroke={edge.isRed ? '#fca5a5' : '#d1d5db'}
+          stroke={edge.isRed ? 'var(--critical-line)' : 'var(--cyan-soft)'}
           strokeWidth={edge.isRed ? 2 : 1.5}
           strokeDasharray={edge.isRed ? '6 3' : undefined}
           className={edge.isRed ? 'lgn-red-edge' : undefined}
@@ -374,7 +370,7 @@ export default function Login() {
       })
       setToken(data.token); setUser(data.user); markDemoSession(isDemo)
       if (isDemo) toast('Signed in to the shared demo account')
-      navigate('/')
+      navigate(takeAfterLogin() ?? '/')
     } catch (err) {
       // 401 is genuinely bad credentials; anything else (network, 500, rate
       // limit) must surface its real message, not a misleading "wrong password".
@@ -420,7 +416,7 @@ export default function Login() {
       }
       const wanted = selectedTypes.filter((id) => id !== 'custom' && AGENT_TYPE_TEMPLATES[id]).length
       if (wanted > 0 && created < wanted) {
-        toast(`Signed in — but ${wanted - created} of ${wanted} starter agents couldn't be created`, 'error')
+        toast(`Signed in, but ${wanted - created} of ${wanted} starter agents couldn't be created`, 'error')
       }
       navigate('/')
     } catch (err) {
@@ -474,8 +470,8 @@ export default function Login() {
             </p>
             <ol className="list-none p-0 m-0 flex flex-col">
               {[
-                { num: 1, title: 'Register your agent', body: 'List the tools your AI agent can access — Stripe, Zendesk, Salesforce, or any custom tool.' },
-                { num: 2, title: 'Assess the risk exposure', body: 'Instantly see which actions can move money, delete data, or leak PII — and how dangerous they are.' },
+                { num: 1, title: 'Register your agent', body: 'List the tools your AI agent can reach, like Stripe, Zendesk, Salesforce, or anything custom.' },
+                { num: 2, title: 'Assess the risk exposure', body: 'See straight away which actions can move money, delete data, or leak personal data, and how dangerous each one is.' },
                 { num: 3, title: 'Enforce policies', body: 'Block or require human approval for risky actions before they run in production.' },
               ].map((s, i, arr) => (
                 <li key={s.num} className="flex gap-4 py-5 pl-8 ml-3 relative"
@@ -501,7 +497,7 @@ export default function Login() {
                       <div className="h-2 bg-gray-100 rounded-full" style={{ width: '65%' }} />
                       <div className="h-2 bg-gray-100 rounded-full opacity-50" style={{ width: '42%' }} />
                     </div>
-                    <div className="w-11 h-11 rounded-full flex items-center justify-center text-[15px] font-extrabold border-2 border-current flex-shrink-0 ml-4" style={{ background: '#fef2f2', color: '#dc2626' }}>67</div>
+                    <div className="w-11 h-11 rounded-full flex items-center justify-center text-[15px] font-extrabold border-2 border-current flex-shrink-0 ml-4" style={{ background: 'var(--critical-bg)', color: 'var(--critical)' }}>67</div>
                   </div>
                   <div className="flex flex-col gap-2">
                     {PREVIEW_BARS.map(([label, color, w]) => (
@@ -517,11 +513,11 @@ export default function Login() {
                 <div className="bg-white border border-gray-100 rounded-lg px-4 py-3">
                   <div className="h-2 bg-gray-100 rounded-full mb-3" style={{ width: '48%' }} />
                   <div className="flex items-center gap-2 mt-2">
-                    <span className="text-[10px] font-bold px-2 py-0.5 rounded uppercase tracking-wide" style={{ background: '#fef2f2', color: '#dc2626' }}>critical</span>
+                    <span className="text-[10px] font-bold px-2 py-0.5 rounded uppercase tracking-wide" style={{ background: 'var(--critical-bg)', color: 'var(--critical)' }}>critical</span>
                     <span className="text-[12px] text-gray-700 font-medium">PII Exfiltration</span>
                   </div>
                   <div className="flex items-center gap-2 mt-1.5">
-                    <span className="text-[10px] font-bold px-2 py-0.5 rounded uppercase tracking-wide" style={{ background: '#fff7ed', color: '#ea580c' }}>high</span>
+                    <span className="text-[10px] font-bold px-2 py-0.5 rounded uppercase tracking-wide" style={{ background: 'var(--high-bg)', color: 'var(--high)' }}>high</span>
                     <span className="text-[12px] text-gray-700 font-medium">Unsupervised Refund</span>
                   </div>
                 </div>
@@ -642,9 +638,9 @@ export default function Login() {
 
         {/* Error */}
         {error && (
-          <div style={{ display: 'flex', alignItems: 'center', gap: '10px', background: '#fef2f2', border: '1px solid #fecaca', borderRadius: '10px', padding: '12px 16px', marginBottom: '24px' }}>
-            <AlertCircle size={15} color="#dc2626" style={{ flexShrink: 0 }} />
-            <span style={{ fontSize: '14px', color: '#dc2626', fontWeight: 500, fontFamily: dmSans }}>{error}</span>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '10px', background: 'var(--critical-bg)', border: '1px solid #fecaca', borderRadius: '10px', padding: '12px 16px', marginBottom: '24px' }}>
+            <AlertCircle size={15} color="var(--critical)" style={{ flexShrink: 0 }} />
+            <span style={{ fontSize: '14px', color: 'var(--critical)', fontWeight: 500, fontFamily: dmSans }}>{error}</span>
           </div>
         )}
 

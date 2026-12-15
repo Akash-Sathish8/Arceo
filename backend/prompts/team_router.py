@@ -1,0 +1,392 @@
+"""Teams for Prompts: join links, reset links, and sharing outside the company.
+
+How a customer's people get in (decided 2026-12-14, no email service in production):
+
+  * The first person signs up and is the admin of a new, empty company.
+  * The admin copies a **join link** (POST /api/team/links) and pastes it into
+    Slack or email. Anyone with it joins that company with the link's role,
+    choosing their own password (POST /api/auth/invite/{token}). Links last 7
+    days and up to 25 people; an admin can turn one off.
+  * Someone who already made an account of their own opens the link signed in
+    and moves it in ("move"), allowed only while they're the only person in
+    their old company. Their prompts and workflows come with them; their
+    AI-app connections are turned off (those were signed in to the old company).
+  * Forgot password: the admin makes a **reset link** for that person (one use, 24h).
+  * Sharing outside the company (organizations.community_sharing) is off until
+    an admin turns it on (PUT /api/team/sharing). Turning it off puts the
+    company's public prompts and workflows back to team-only.
+
+Only a link's sha256 is stored; the link itself is shown once, when it's made.
+The /api/auth/invite routes are pre-login (the RBAC middleware exempts /api/auth/).
+"""
+
+from __future__ import annotations
+
+import hashlib
+import secrets
+import uuid
+from datetime import datetime, timedelta
+from typing import Literal, Optional
+
+from fastapi import APIRouter, Depends, HTTPException, Path, Request
+from pydantic import BaseModel, Field
+
+from auth import create_token, get_current_user, hash_password, resolve_token_expiry_hours
+import db as _db
+from db import get_db, log_audit
+
+from . import store
+
+router = APIRouter(prefix="/api/team", tags=["team"])
+invite_router = APIRouter(prefix="/api/auth/invite", tags=["team"])
+
+JOIN_DAYS = 7
+JOIN_MAX_USES = 25
+RESET_HOURS = 24
+DEAD_LINK = "This link doesn't work any more. Ask your admin for a new one."
+
+
+def _now() -> datetime:
+    return datetime.utcnow()
+
+
+def _iso(d: datetime) -> str:
+    return d.isoformat()
+
+
+def _hash(token: str) -> str:
+    return hashlib.sha256(token.encode()).hexdigest()
+
+
+def _admin(user: dict) -> str:
+    from main import require_role
+    require_role(user, "admin")
+    return user.get("org_id")
+
+
+def _display(conn, user_id: Optional[str]) -> Optional[str]:
+    if not user_id:
+        return None
+    row = conn.execute("SELECT name, email FROM users WHERE id = %s", (user_id,)).fetchone()
+    return (row["name"] or row["email"]) if row else None
+
+
+def _new_link(conn, org_id: str, kind: str, created_by: str, *, role: Optional[str] = None,
+              user_id: Optional[str] = None, note: Optional[str] = None) -> tuple[str, dict]:
+    token = secrets.token_urlsafe(24)
+    now = _now()
+    expires = now + (timedelta(days=JOIN_DAYS) if kind == "join" else timedelta(hours=RESET_HOURS))
+    row = {
+        "id": f"inv_{uuid.uuid4().hex[:16]}", "org_id": org_id, "token_hash": _hash(token), "kind": kind,
+        "role": role, "user_id": user_id, "note": (note or "").strip()[:80] or None, "created_by": created_by,
+        "created_at": _iso(now), "expires_at": _iso(expires),
+        "max_uses": JOIN_MAX_USES if kind == "join" else 1, "use_count": 0, "revoked_at": None,
+    }
+    conn.execute(
+        "INSERT INTO team_invites (id, org_id, token_hash, kind, role, user_id, note, created_by, created_at, "
+        "expires_at, max_uses, use_count) VALUES (%(id)s, %(org_id)s, %(token_hash)s, %(kind)s, %(role)s, "
+        "%(user_id)s, %(note)s, %(created_by)s, %(created_at)s, %(expires_at)s, %(max_uses)s, 0)", row)
+    return token, row
+
+
+def _link_view(conn, r: dict) -> dict:
+    now = _iso(_now())
+    state = ("off" if r["revoked_at"] else "expired" if r["expires_at"] <= now
+             else "full" if r["use_count"] >= r["max_uses"] else "active")
+    return {"id": r["id"], "kind": r["kind"], "role": r["role"], "note": r["note"],
+            "created_by": _display(conn, r["created_by"]), "created_at": r["created_at"],
+            "expires_at": r["expires_at"], "use_count": r["use_count"], "max_uses": r["max_uses"], "state": state}
+
+
+# ── admin: links ─────────────────────────────────────────────────────────
+
+class LinkRequest(BaseModel):
+    role: Literal["editor", "viewer"] = "editor"
+    note: Optional[str] = None
+
+
+@router.get("/links")
+def list_links(user: dict = Depends(get_current_user)):
+    org_id = _admin(user)
+    with get_db() as conn:
+        rows = conn.execute("SELECT * FROM team_invites WHERE org_id = %s AND kind = 'join' "
+                            "ORDER BY created_at DESC LIMIT 50", (org_id,)).fetchall()
+        return {"links": [_link_view(conn, dict(r)) for r in rows]}
+
+
+@router.post("/links")
+def create_link(req: LinkRequest, user: dict = Depends(get_current_user)):
+    """A join link. The token is in this response only."""
+    org_id = _admin(user)
+    with get_db() as conn:
+        token, row = _new_link(conn, org_id, "join", user["sub"], role=req.role, note=req.note)
+        log_audit(conn, user["sub"], user.get("email"), "TEAM_LINK_CREATED", resource=row["id"],
+                  detail=f"Join link for {req.role}s", org_id=org_id)
+        out = _link_view(conn, row)
+    return {**out, "token": token}
+
+
+@router.post("/links/{link_id}/revoke")
+def revoke_link(link_id: str = Path(..., max_length=64), user: dict = Depends(get_current_user)):
+    org_id = _admin(user)
+    with get_db() as conn:
+        n = conn.execute("UPDATE team_invites SET revoked_at = %s WHERE id = %s AND org_id = %s AND revoked_at IS NULL",
+                         (_iso(_now()), link_id, org_id)).rowcount
+        if not n:
+            raise HTTPException(status_code=404, detail="Link not found")
+        log_audit(conn, user["sub"], user.get("email"), "TEAM_LINK_REVOKED", resource=link_id, org_id=org_id)
+    return {"ok": True}
+
+
+@router.post("/{user_id}/reset-link")
+def reset_link(user_id: str = Path(..., max_length=64), user: dict = Depends(get_current_user)):
+    """A one-time link for a teammate to set a new password (there's no email to send one)."""
+    org_id = _admin(user)
+    with get_db() as conn:
+        target = conn.execute("SELECT id, email, disabled_at FROM users WHERE id = %s AND org_id = %s",
+                              (user_id, org_id)).fetchone()
+        if not target:
+            raise HTTPException(status_code=404, detail="Teammate not found")
+        if target["disabled_at"]:
+            raise HTTPException(status_code=409, detail="This teammate's access is turned off. Turn it back on first.")
+        # Only the newest reset link works.
+        conn.execute("UPDATE team_invites SET revoked_at = %s WHERE org_id = %s AND kind = 'reset' "
+                     "AND user_id = %s AND revoked_at IS NULL", (_iso(_now()), org_id, user_id))
+        token, row = _new_link(conn, org_id, "reset", user["sub"], user_id=user_id)
+        log_audit(conn, user["sub"], user.get("email"), "TEAM_RESET_LINK", resource=user_id,
+                  detail=f"Password reset link for {target['email']}", org_id=org_id)
+    return {"token": token, "expires_at": row["expires_at"], "email": target["email"]}
+
+
+# ── admin: the company's name (shown on invite links) ───────────────────
+
+class CompanyName(BaseModel):
+    name: str = Field(..., min_length=1, max_length=80)
+
+
+@router.get("/company")
+def get_company(user: dict = Depends(get_current_user)):
+    with get_db() as conn:
+        return {"name": _company(conn, user.get("org_id")), "community": store.community_on(user.get("org_id"))}
+
+
+@router.put("/company")
+def set_company(req: CompanyName, user: dict = Depends(get_current_user)):
+    org_id = _admin(user)
+    name = " ".join(req.name.split())
+    if not name:
+        raise HTTPException(status_code=400, detail="Enter your company's name.")
+    with get_db() as conn:
+        conn.execute("UPDATE organizations SET name = %s WHERE id = %s", (name, org_id))
+        log_audit(conn, user["sub"], user.get("email"), "TEAM_RENAMED", detail=f"Company name: {name}", org_id=org_id)
+    return {"name": name}
+
+
+# ── admin: sharing outside the company ───────────────────────────────────
+
+class SharingRequest(BaseModel):
+    community: bool
+
+
+@router.get("/sharing")
+def get_sharing(user: dict = Depends(get_current_user)):
+    return {"community": store.community_on(user.get("org_id"))}
+
+
+@router.put("/sharing")
+def set_sharing(req: SharingRequest, user: dict = Depends(get_current_user)):
+    org_id = _admin(user)
+    downgraded = 0
+    with get_db() as conn:
+        conn.execute("UPDATE organizations SET community_sharing = %s WHERE id = %s", (req.community, org_id))
+        if not req.community:
+            # Everything this company shared with everyone goes back to just the team.
+            downgraded = conn.execute("UPDATE prompts SET visibility = 'org' WHERE org_id = %s AND visibility = 'public'",
+                                      (org_id,)).rowcount
+            downgraded += conn.execute("UPDATE prompt_workflows SET visibility = 'org' WHERE org_id = %s "
+                                       "AND visibility = 'public'", (org_id,)).rowcount
+        log_audit(conn, user["sub"], user.get("email"), "TEAM_SHARING",
+                  detail=f"Sharing outside the company {'on' if req.community else 'off'}"
+                         + (f"; {downgraded} back to team-only" if downgraded else ""), org_id=org_id)
+    from . import similarity
+    similarity.invalidate()
+    return {"community": req.community, "now_team_only": downgraded}
+
+
+# ── pre-login: open a link ───────────────────────────────────────────────
+
+class _as_system:
+    """Links are read before sign-in, and a move writes to two companies, so these
+    routes run in the system context (RLS-wise) whatever a signed-in caller's
+    company is. Every query below names the org it touches."""
+
+    def __enter__(self):
+        self._t = (_db.current_org.set("system"), _db.current_user.set(None))
+
+    def __exit__(self, *exc):
+        _db.current_org.reset(self._t[0])
+        _db.current_user.reset(self._t[1])
+        return False
+
+
+def _live_link(conn, token: str) -> dict:
+    row = conn.execute("SELECT * FROM team_invites WHERE token_hash = %s", (_hash(token or ""),)).fetchone()
+    if not row:
+        raise HTTPException(status_code=404, detail=DEAD_LINK)
+    row = dict(row)
+    if row["revoked_at"] or row["expires_at"] <= _iso(_now()) or row["use_count"] >= row["max_uses"]:
+        raise HTTPException(status_code=410, detail=DEAD_LINK)
+    return row
+
+
+def _company(conn, org_id: str) -> str:
+    row = conn.execute("SELECT name FROM organizations WHERE id = %s", (org_id,)).fetchone()
+    return (row["name"] if row else None) or "your team"
+
+
+def _signed_in(request: Request) -> Optional[dict]:
+    if not request.headers.get("Authorization", "").startswith("Bearer "):
+        return None
+    try:
+        return get_current_user(request)
+    except HTTPException:
+        return None
+
+
+@invite_router.get("/{token}")
+def open_link(request: Request, token: str = Path(..., max_length=128)):
+    """What the join page shows. Nothing about the company beyond its name and who invited."""
+    with _as_system(), get_db() as conn:
+        row = _live_link(conn, token)
+        out = {"kind": row["kind"], "company": _company(conn, row["org_id"]),
+               "invited_by": _display(conn, row["created_by"]), "role": row["role"]}
+        if row["kind"] == "reset":
+            u = conn.execute("SELECT email FROM users WHERE id = %s", (row["user_id"],)).fetchone()
+            out["email"] = u["email"] if u else None
+        me = _signed_in(request)
+        if me and row["kind"] == "join":
+            out["signed_in_as"] = me.get("email")
+            out["already_member"] = me.get("org_id") == row["org_id"]
+            out["can_move"] = not out["already_member"] and _solo(conn, me)
+    return out
+
+
+def _solo(conn, me: dict) -> bool:
+    n = conn.execute("SELECT count(*) AS n FROM users WHERE org_id = %s AND disabled_at IS NULL AND id <> %s",
+                     (me.get("org_id"), me.get("sub"))).fetchone()["n"]
+    return n == 0
+
+
+class UseLink(BaseModel):
+    email: Optional[str] = None
+    name: Optional[str] = None
+    password: Optional[str] = None
+    move: bool = False
+
+
+def _take(conn, row: dict) -> None:
+    """Count one use; refuses if the link died since it was read (two people racing the last use)."""
+    ok = conn.execute(
+        "UPDATE team_invites SET use_count = use_count + 1 WHERE id = %s AND revoked_at IS NULL "
+        "AND use_count < max_uses AND expires_at > %s", (row["id"], _iso(_now()))).rowcount
+    if not ok:
+        raise HTTPException(status_code=410, detail=DEAD_LINK)
+
+
+def _session(conn, user_id: str) -> dict:
+    u = conn.execute("SELECT * FROM users WHERE id = %s", (user_id,)).fetchone()
+    tv = int(u["token_version"] or 0)
+    token = create_token(u["id"], u["email"], u["role"], u["org_id"], token_version=tv,
+                         expiry_hours=resolve_token_expiry_hours(conn, u["org_id"]))
+    ws = conn.execute("SELECT workspace FROM organizations WHERE id = %s", (u["org_id"],)).fetchone()
+    return {"token": token, "user": {"id": u["id"], "email": u["email"], "name": u["name"], "role": u["role"],
+                                     "org_id": u["org_id"], "workspace": (ws or {}).get("workspace") or "prompts"}}
+
+
+@invite_router.post("/{token}")
+def use_link(req: UseLink, request: Request, token: str = Path(..., max_length=128)):
+    from main import check_auth_rate_limit
+    check_auth_rate_limit(request, req.email or "")
+    with _as_system(), get_db() as conn:
+        row = _live_link(conn, token)
+        if row["kind"] == "reset":
+            return _reset(conn, row, req)
+        if req.move:
+            return _move(conn, row, request)
+        return _join(conn, row, req)
+
+
+def _check_password(pw: Optional[str]) -> str:
+    if not pw or len(pw) < 8:
+        raise HTTPException(status_code=400, detail="Use at least 8 characters for your password.")
+    return pw
+
+
+def _reset(conn, row: dict, req: UseLink) -> dict:
+    pw = _check_password(req.password)
+    _take(conn, row)
+    u = conn.execute("SELECT id, email, org_id, disabled_at FROM users WHERE id = %s AND org_id = %s",
+                     (row["user_id"], row["org_id"])).fetchone()
+    if not u or u["disabled_at"]:
+        raise HTTPException(status_code=410, detail=DEAD_LINK)
+    # New password, and every old session ends.
+    conn.execute("UPDATE users SET password_hash = %s, token_version = COALESCE(token_version, 0) + 1 WHERE id = %s",
+                 (hash_password(pw), u["id"]))
+    log_audit(conn, u["id"], u["email"], "PASSWORD_RESET", detail="Set a new password from a reset link",
+              org_id=u["org_id"])
+    return _session(conn, u["id"])
+
+
+def _join(conn, row: dict, req: UseLink) -> dict:
+    import re
+    email = (req.email or "").strip().lower()
+    if not re.match(r"^[^@\s]+@[^@\s]+\.[^@\s]+$", email):
+        raise HTTPException(status_code=400, detail="Enter a valid email address.")
+    pw = _check_password(req.password)
+    if conn.execute("SELECT 1 FROM users WHERE lower(email) = %s", (email,)).fetchone():
+        hash_password(pw)   # same time as the create path (see signup)
+        raise HTTPException(status_code=409, detail=(
+            "That email already has an Arceo account. Sign in with it, then open this link again to move it in."))
+    _take(conn, row)
+    uid = str(uuid.uuid4())
+    name = (req.name or "").strip()[:80] or email.split("@")[0]
+    conn.execute(
+        "INSERT INTO users (id, email, password_hash, name, role, org_id, created_at) VALUES (%s, %s, %s, %s, %s, %s, %s)",
+        (uid, email, hash_password(pw), name, row["role"] or "viewer", row["org_id"], _iso(_now())))
+    log_audit(conn, uid, email, "TEAM_JOINED", resource=row["id"],
+              detail=f"Joined as {row['role']} with a link from {_display(conn, row['created_by'])}", org_id=row["org_id"])
+    return _session(conn, uid)
+
+
+def _move(conn, row: dict, request: Request) -> dict:
+    me = _signed_in(request)
+    if not me:
+        raise HTTPException(status_code=401, detail="Sign in first, then open the link again.")
+    old_org, uid = me.get("org_id"), me.get("sub")
+    if old_org == row["org_id"]:
+        raise HTTPException(status_code=409, detail="You're already on this team.")
+    if not _solo(conn, me):
+        raise HTTPException(status_code=409, detail=(
+            "Your account belongs to a company with other people in it, so it can't move. "
+            "Join with a different email, or ask your admin."))
+    _take(conn, row)
+    new_org, ts = row["org_id"], _iso(_now())
+    # Their own prompts and workflows come with them, still theirs (drafts stay drafts).
+    for table in ("prompts", "prompt_workflows"):
+        conn.execute(f"UPDATE {table} SET org_id = %s WHERE org_id = %s AND author_id = %s", (new_org, old_org, uid))
+    conn.execute("UPDATE prompt_versions SET org_id = %s WHERE org_id = %s AND prompt_id IN "
+                 "(SELECT id FROM prompts WHERE org_id = %s AND author_id = %s)", (new_org, old_org, new_org, uid))
+    # Public prompts follow the new company's sharing rule.
+    if not store.community_on(new_org):
+        conn.execute("UPDATE prompts SET visibility = 'org' WHERE org_id = %s AND author_id = %s AND visibility = 'public'",
+                     (new_org, uid))
+    # AI apps were signed in to the old company: they reconnect.
+    conn.execute("UPDATE prompt_oauth_connections SET revoked_at = %s WHERE user_id = %s AND revoked_at IS NULL", (ts, uid))
+    conn.execute("UPDATE prompt_agent_tokens SET revoked_at = %s WHERE user_id = %s AND revoked_at IS NULL", (ts, uid))
+    conn.execute("UPDATE users SET org_id = %s, role = %s, token_version = COALESCE(token_version, 0) + 1 WHERE id = %s",
+                 (new_org, row["role"] or "viewer", uid))
+    log_audit(conn, uid, me.get("email"), "TEAM_JOINED", resource=row["id"],
+              detail=f"Moved their account in as {row['role']}", org_id=new_org)
+    from . import similarity
+    similarity.invalidate()
+    return _session(conn, uid)

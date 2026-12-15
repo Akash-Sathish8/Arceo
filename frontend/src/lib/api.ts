@@ -3,6 +3,11 @@ import type { User } from "./types";
 const API_BASE: string =
   (import.meta as ImportMeta & { env: Record<string, string> }).env.VITE_API_URL ?? "";
 
+// LOW-005 (accepted risk): the JWT is kept in localStorage rather than an
+// httpOnly cookie, so an XSS payload could read it. Accepted because a strict CSP
+// (default-src 'self', no inline/eval — see backend security headers) blocks the
+// script-injection vector, and short/configurable token expiry limits exposure.
+// Revisit with httpOnly cookies + CSRF protection if the CSP is ever loosened.
 let authToken: string | null = localStorage.getItem("arceo_token");
 
 export interface ApiFetchOptions extends RequestInit {
@@ -52,7 +57,10 @@ export function logout(): void {
   setToken(null);
   localStorage.removeItem("arceo_user");
   localStorage.removeItem("arceo_demo_session");
-  window.location.href = "/login";
+  // A prompts workspace signs back in on the prompts sign-in page.
+  let prompts = false;
+  try { prompts = localStorage.getItem("arceo.workspace") === "prompts"; } catch { /* ignore */ }
+  window.location.href = prompts ? "/login?for=prompts" : "/login";
 }
 
 export function getUser(): User | null {
@@ -96,14 +104,14 @@ export async function apiFetch<T>(
     if (err instanceof DOMException && err.name === "TimeoutError") {
       throw new Error("The server took too long to respond. Please try again.");
     }
-    throw new Error(err instanceof Error ? err.message : "Network error — check your connection.");
+    throw new Error(err instanceof Error ? err.message : "We couldn't reach Arceo. Check your connection and try again.");
   }
 
   if (res.status === 401) {
     if (!skipLogoutOn401) {
       logout();
     }
-    throw new Error("Session expired — please log in again");
+    throw new Error("Your session expired. Please log in again.");
   }
 
   if (!res.ok) {
@@ -127,4 +135,10 @@ export async function apiFetch<T>(
   }
 
   return res.json() as Promise<T>;
+}
+
+/** Where the backend lives: VITE_API_URL when set (no trailing slash), else ""
+ *  meaning same origin as the app (production on Vercel, and the Vite dev proxy). */
+export function apiBase(): string {
+  return API_BASE.replace(/\/+$/, "");
 }

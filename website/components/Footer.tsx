@@ -1,61 +1,22 @@
 import Link from "next/link";
+import { LogoWordmark } from "./Logo";
+import { APP_URL } from "@/lib/site";
 
 export default function Footer() {
   return (
-    <footer style={{ background: "#FAF6F0", borderTop: "1px solid #E0D7C9", position: "relative" }}>
-      <div style={{
-        overflow: "hidden",
-        textAlign: "center",
-        padding: "48px 0 0",
-        userSelect: "none",
-      }}>
-        <span style={{
-          display: "inline-flex",
-          alignItems: "baseline",
-          fontFamily: "var(--font-poppins), system-ui, sans-serif",
-          fontSize: "clamp(80px, 10vw, 120px)",
-          fontWeight: 900,
-          color: "#EBE4D8",
-          letterSpacing: "-3px",
-          lineHeight: 0.9,
-        }}>
-          <svg width="0.9em" height="0.9em" viewBox="0 0 32 32" fill="none" aria-hidden="true" style={{ alignSelf: "center" }}>
-            <line x1="16" y1="5"  x2="10" y2="18" stroke="#EBE4D8" strokeWidth="2" strokeLinecap="round" />
-            <line x1="16" y1="5"  x2="22" y2="18" stroke="#EBE4D8" strokeWidth="2" strokeLinecap="round" />
-            <line x1="10" y1="18" x2="22" y2="18" stroke="#EBE4D8" strokeWidth="2" strokeLinecap="round" />
-            <line x1="10" y1="18" x2="5"  y2="27" stroke="#EBE4D8" strokeWidth="2" strokeLinecap="round" />
-            <line x1="22" y1="18" x2="27" y2="27" stroke="#EBE4D8" strokeWidth="2" strokeLinecap="round" />
-            <circle cx="16" cy="5"  r="2.5" fill="#EBE4D8" />
-            <circle cx="10" cy="18" r="2.5" fill="#EBE4D8" />
-            <circle cx="22" cy="18" r="2.5" fill="#EBE4D8" />
-            <circle cx="5"  cy="27" r="2.5" fill="#EBE4D8" />
-            <circle cx="27" cy="27" r="2.5" fill="#EBE4D8" />
-          </svg>
-          <span style={{ marginLeft: "-0.05em" }}>rceo</span>
-        </span>
-      </div>
-
-      <div className="container" style={{
-        paddingBottom: 28,
-        paddingTop: 20,
-        display: "flex",
-        flexDirection: "column",
-        alignItems: "center",
-        gap: 12,
-      }}>
-        {/* Credibility line */}
-        <p style={{ fontSize: 13, fontWeight: 600, color: "#2C2215", textAlign: "center", letterSpacing: "0.01em" }}>
-          Cost and risk for AI agents, before they go live
-        </p>
-
-        {/* Footer links */}
-        <div style={{ display: "flex", alignItems: "center", gap: 20, flexWrap: "wrap", justifyContent: "center" }}>
-          <Link href="/book-demo" style={{ fontSize: 12, color: "#87786A", textDecoration: "none" }}>Book a demo</Link>
+    <footer className="mt-auto border-t bg-white">
+      <div className="container-site flex flex-col gap-6 py-10 sm:flex-row sm:items-center sm:justify-between">
+        <div className="flex items-center gap-4">
+          <LogoWordmark height={14} title="Arceo" />
+          <span className="text-[13px] text-ink-3">© {new Date().getFullYear()} Arceo</span>
         </div>
-
-        <span style={{ fontSize: 12, color: "#C9BBA8" }}>
-          © {new Date().getFullYear()} Arceo. All rights reserved.
-        </span>
+        <nav aria-label="Footer" className="flex flex-wrap gap-x-6 gap-y-2 text-[14px] text-ink-2">
+          <Link href="/prompts" className="hover:text-ink">Prompts</Link>
+          <Link href="/security" className="hover:text-ink">Security</Link>
+          <Link href="/cost" className="hover:text-ink">Cost</Link>
+          <Link href="/book-demo" className="hover:text-ink">Book a demo</Link>
+          {APP_URL && <a href={`${APP_URL}/login`} className="hover:text-ink">Sign in</a>}
+        </nav>
       </div>
     </footer>
   );

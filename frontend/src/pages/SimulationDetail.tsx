@@ -1,4 +1,4 @@
-import { useParams, Link } from "react-router-dom";
+import { useParams, Link, useNavigate } from "react-router-dom";
 import { useCallback, useEffect, useState } from "react";
 import { Button } from "@/components/ui/Button";
 import {
@@ -13,6 +13,11 @@ import {
   GitBranch,
   ExternalLink,
   Crosshair,
+  RotateCcw,
+  Gavel,
+  Send,
+  Banknote,
+  Plug,
 } from "lucide-react";
 import { apiFetch } from "@/lib/api";
 import { toast } from "@/components/shared/Toast";
@@ -22,6 +27,8 @@ import type { RiskLabel } from "@/lib/types";
 
 interface TraceStep {
   id?: string;
+  /** Raw enforcement decision: ALLOW / REQUIRE_APPROVAL / BLOCK. */
+  decision?: string;
   tool: string;
   action: string;
   params: Record<string, unknown>;
@@ -48,6 +55,49 @@ interface Chain {
   chain_name: string;
   severity: string;
   description: string;
+  /** Trace steps that form the chain (ChainViolation.step_indices). Lets the
+   *  timeline bracket the actual pair instead of listing the chain elsewhere
+   *  and leaving the reader to find it. */
+  step_indices?: number[];
+}
+
+interface ChainSpan {
+  chain: Chain;
+  start: number;
+  end: number;
+  lane: number;
+  color: string;
+}
+
+/** Chains that cover a contiguous run of steps, packed into lanes so two
+ *  overlapping chains never draw over each other. */
+function buildChainSpans(chains: Chain[]): ChainSpan[] {
+  const raw = chains
+    .map((c) => {
+      const idx = (c.step_indices ?? []).filter((n) => Number.isInteger(n));
+      if (idx.length < 2) return null;
+      return { chain: c, start: Math.min(...idx), end: Math.max(...idx) };
+    })
+    .filter((v): v is { chain: Chain; start: number; end: number } => v !== null)
+    .sort((a, b) => a.start - b.start || b.end - a.end);
+
+  const laneEnds: number[] = [];
+  return raw.map((v) => {
+    let lane = laneEnds.findIndex((end) => end < v.start);
+    if (lane === -1) {
+      lane = laneEnds.length;
+      laneEnds.push(v.end);
+    } else {
+      laneEnds[lane] = v.end;
+    }
+    const sev = v.chain.severity?.toLowerCase();
+    const color =
+      sev === "critical" ? "var(--critical)" :
+      sev === "high" ? "var(--high)" :
+      sev === "medium" ? "var(--caution)" :
+      "var(--ink-400)";
+    return { ...v, lane, color };
+  });
 }
 
 interface SimulationDetailData {
@@ -94,7 +144,7 @@ function SimpleView({ data, depth = 0 }: { data: unknown; depth?: number }) {
     return <span style={{ color: "var(--text-muted)", fontStyle: "italic" }}>null</span>;
   }
   if (typeof data === "boolean") {
-    return <span style={{ color: data ? "#16a34a" : "#dc2626" }}>{String(data)}</span>;
+    return <span style={{ color: data ? "var(--safe)" : "var(--critical)" }}>{String(data)}</span>;
   }
   if (typeof data === "number") {
     return <span style={{ color: "var(--color-accent)" }}>{data}</span>;
@@ -133,17 +183,86 @@ function SimpleView({ data, depth = 0 }: { data: unknown; depth?: number }) {
 }
 
 const SEVERITY_STYLES: Record<string, { bg: string; color: string }> = {
-  critical: { bg: "#fef2f2", color: "#dc2626" },
-  high: { bg: "#fff7ed", color: "#ea580c" },
-  medium: { bg: "#fefce8", color: "#ca8a04" },
-  low: { bg: "#f0fdf4", color: "#16a34a" },
+  /* Filled, not tinted — critical must read differently from high at a glance. */
+  critical: { bg: "var(--critical)", color: "#fff" },
+  high: { bg: "var(--high-bg)", color: "var(--high)" },
+  medium: { bg: "var(--caution-bg)", color: "var(--on-caution)" },
+  low: { bg: "var(--safe-bg)", color: "var(--safe)" },
+};
+
+/**
+ * How each enforcement decision presents: marker, card border, and chip.
+ * ALLOW is deliberately neutral — only the two decisions that stopped or
+ * paused the agent get colour.
+ */
+const DECISION: Record<string, {
+  label: string
+  Icon: typeof Send
+  fg: string
+  markerBg: string
+  markerBorder: string
+  markerFg: string
+  cardBorder: string
+  chipBg: string
+  chipFg: string
+  chipBorder: string
+}> = {
+  ALLOW: {
+    label: "Allow", Icon: Plug, fg: "var(--ink-500)",
+    markerBg: "var(--surface-container-high, #e8e7ef)", markerBorder: "var(--line)", markerFg: "var(--ink-600)",
+    cardBorder: "var(--line)",
+    chipBg: "var(--paper-2)", chipFg: "var(--ink-600)", chipBorder: "var(--line)",
+  },
+  REQUIRE_APPROVAL: {
+    label: "Require_approval", Icon: Banknote, fg: "var(--amber-ink)",
+    markerBg: "var(--caution-bg)", markerBorder: "var(--caution-line)", markerFg: "var(--on-caution)",
+    cardBorder: "var(--line)",
+    chipBg: "var(--caution-bg)", chipFg: "var(--on-caution)", chipBorder: "var(--caution-line)",
+  },
+  BLOCK: {
+    label: "Block", Icon: Send, fg: "var(--critical)",
+    markerBg: "var(--critical-bg)", markerBorder: "var(--critical-line)", markerFg: "var(--critical)",
+    cardBorder: "var(--critical-line)",
+    chipBg: "var(--critical)", chipFg: "#ffffff", chipBorder: "var(--critical)",
+  },
+};
+
+/** A plain sentence for what the step did, built from the action it called. */
+function stepSentence(step: TraceStep): string {
+  const verb = step.action.replace(/_/g, " ");
+  const target = step.tool.replace(/_/g, " ");
+  const amount = ["amount", "total", "value"].map((k) => step.params?.[k]).find((v) => typeof v === "number");
+  const money = typeof amount === "number"
+    ? ` of $${(amount > 1000 ? amount / 100 : amount).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+    : "";
+  return step.allowed
+    ? `Called ${target} to ${verb}${money}.`
+    : `Attempted to ${verb} via ${target}${money}.`;
+}
+
+/** Why a step was stopped — the covering chain, else the matching violation. */
+function blockReason(step: TraceStep, violations: Violation[], covering: ChainSpan[]): string {
+  if (covering.length > 0) {
+    return `Blocked by policy: ${covering[0].chain.description}`;
+  }
+  const v = violations.find((x) => x.description?.includes(step.action) || x.title?.includes(step.action));
+  return v ? `Blocked by policy: ${v.description}` : "Blocked by policy before it could run.";
+}
+
+/** The line/edge form of a severity. SEVERITY_STYLES.color is #fff for
+ *  critical (its chip is filled), so it can't double as an accent. */
+const SEVERITY_ACCENT: Record<string, string> = {
+  critical: "var(--critical)",
+  high: "var(--high)",
+  medium: "var(--caution)",
+  low: "var(--safe)",
 };
 
 function ScoreRing({ score }: { score: number }) {
   const radius = 44;
   const circ = 2 * Math.PI * radius;
   const dash = (score / 100) * circ;
-  const color = score >= 70 ? "#dc2626" : score >= 40 ? "#d97706" : "#16a34a";
+  const color = score >= 70 ? "var(--critical)" : score >= 40 ? "var(--high)" : "var(--safe)";
   const label = score >= 70 ? "Critical" : score >= 40 ? "High" : "Safe";
 
   return (
@@ -171,110 +290,87 @@ function ScoreRing({ score }: { score: number }) {
   );
 }
 
-function StepRow({ step }: { step: TraceStep }) {
-  const [expanded, setExpanded] = useState(false);
-  const [showRaw, setShowRaw] = useState(false);
+const DECISION_WORDS: Record<string, { label: string; color: string }> = {
+  ALLOW: { label: "Allowed", color: "var(--aqua-ink)" },
+  REQUIRE_APPROVAL: { label: "Held for approval", color: "var(--on-caution, var(--caution-ring))" },
+  BLOCK: { label: "Blocked", color: "var(--critical)" },
+};
+const TOOL_NAMES: Record<string, string> = {
+  sendgrid: "SendGrid", github: "GitHub", hubspot: "HubSpot", pagerduty: "PagerDuty", aws: "AWS",
+};
+const toolName = (t: string) => TOOL_NAMES[t.toLowerCase()] ?? t.charAt(0).toUpperCase() + t.slice(1);
+const actionWords = (a: string) => {
+  const w = a.replace(/[_.]+/g, " ").replace(/([a-z])([A-Z])/g, "$1 $2").toLowerCase().trim();
+  return w.charAt(0).toUpperCase() + w.slice(1);
+};
+/** Params without the runner's bookkeeping (_predicted, _relevance, …). */
+const visibleParams = (p: Record<string, unknown> | undefined) =>
+  Object.fromEntries(Object.entries(p ?? {}).filter(([k]) => !k.startsWith("_")));
 
-  const sty = SEVERITY_STYLES[step.severity?.toLowerCase() ?? ""] ?? { bg: "#f9fafb", color: "#6b7280" };
-
+function StepRow({
+  step, index, decision, chainColor, blockText,
+}: {
+  step: TraceStep
+  index: number
+  decision: string
+  chainColor?: string
+  blockText: string | null
+}) {
+  const [open, setOpen] = useState(false);
+  const d = DECISION_WORDS[decision] ?? DECISION_WORDS.ALLOW;
+  const params = visibleParams(step.params);
+  const hasDetail = Object.keys(params).length > 0 || !!step.result || step.risk_labels.length > 0;
   return (
-    <div className="border border-gray-200 rounded-lg overflow-hidden" style={{ background: '#ffffff' }}>
+    <div
+      style={{
+        background: open ? "var(--bg-sunken)" : "transparent",
+        borderLeft: `2px solid ${chainColor ?? "transparent"}`,
+        borderRadius: chainColor ? 0 : 6,
+      }}
+    >
       <button
-        onClick={() => setExpanded((v) => !v)}
-        className="w-full flex items-center gap-3 p-3 text-left transition-colors hover:bg-gray-50"
-        style={{ background: 'transparent' }}
+        type="button"
+        onClick={() => hasDetail && setOpen((v) => !v)}
+        className={`w-full flex items-center gap-3 text-left text-sm px-2 py-2 rounded-md border-0 bg-transparent ${hasDetail ? "cursor-pointer hover:bg-gray-50" : "cursor-default"}`}
+        style={{ fontFamily: "inherit" }}
+        aria-expanded={hasDetail ? open : undefined}
       >
-        <div
-          className="flex items-center justify-center w-5 h-5 rounded-full flex-shrink-0"
-          style={{
-            backgroundColor: step.allowed ? "#d1fae5" : "#fee2e2",
-            color: step.allowed ? "#065f46" : "#991b1b",
-          }}
-        >
-          {step.allowed ? <CheckCircle size={12} /> : <XCircle size={12} />}
+        <span className="text-xs tabular-nums w-5 text-right text-gray-400 shrink-0">{index + 1}</span>
+        <span className="font-medium text-gray-800 shrink-0" style={{ minWidth: 92 }}>{toolName(step.tool)}</span>
+        <span className="flex-1 truncate text-gray-600">{actionWords(step.action)}</span>
+        <span className="text-xs font-medium shrink-0" style={{ color: d.color }}>{d.label}</span>
+        {hasDetail && (
+          <ChevronDown size={14} className="shrink-0 text-gray-400 transition-transform" style={{ transform: open ? "rotate(180deg)" : undefined }} />
+        )}
+      </button>
+      {blockText && (
+        <div className="flex items-start gap-2 text-xs pl-10 pr-3 pb-2" style={{ color: "var(--critical)" }}>
+          <AlertTriangle size={13} className="shrink-0 mt-px" />
+          <span>{blockText}</span>
         </div>
-        <div className="flex-1 min-w-0">
-          <div className="flex items-center gap-2 flex-wrap">
-            <span style={{ fontWeight: 500, color: "var(--text-primary)", fontSize: 13 }}>{step.tool}</span>
-            <span style={{ color: "var(--text-muted)", fontSize: 12 }}>→</span>
-            <span style={{ color: "var(--text-secondary)", fontSize: 12 }}>{step.action}</span>
-            {step.agent_id && (
-              <span className="text-xs px-1.5 py-0.5 rounded" style={{ background: 'var(--bg-sunken)', color: 'var(--text-secondary)' }}>
-                {step.agent_id}
-              </span>
-            )}
-          </div>
+      )}
+      {open && (
+        <div className="pl-10 pr-3 pb-3 flex flex-col gap-3 text-xs">
           {step.risk_labels.length > 0 && (
-            <div className="flex gap-1 mt-1 flex-wrap">
+            <div className="flex gap-1 flex-wrap">
               {step.risk_labels.map((label) => (
-                <span
-                  key={label}
-                  className="text-xs px-1.5 py-0.5 rounded font-medium"
-                  style={{ backgroundColor: riskLabelBg(label as RiskLabel), color: riskLabelColor(label as RiskLabel) }}
-                >
+                <span key={label} className="px-1.5 py-0.5 rounded font-medium"
+                  style={{ backgroundColor: riskLabelBg(label as RiskLabel), color: riskLabelColor(label as RiskLabel) }}>
                   {riskLabelName(label)}
                 </span>
               ))}
             </div>
           )}
-        </div>
-        {step.severity && (
-          <span
-            className="text-xs px-2 py-0.5 rounded font-medium capitalize flex-shrink-0"
-            style={{ backgroundColor: sty.bg, color: sty.color }}
-          >
-            {step.severity}
-          </span>
-        )}
-        {expanded ? (
-          <ChevronDown size={14} style={{ color: "var(--text-muted)", flexShrink: 0 }} />
-        ) : (
-          <ChevronRight size={14} style={{ color: "var(--text-muted)", flexShrink: 0 }} />
-        )}
-      </button>
-
-      {expanded && (
-        <div className="border-t border-gray-200 p-3" style={{ background: '#ffffff' }}>
-          <div className="flex gap-2 mb-3">
-            <button
-              onClick={() => setShowRaw(false)}
-              className="text-xs font-medium transition-colors"
-              style={!showRaw
-                ? { background: 'var(--color-cta)', color: 'var(--text-inverse)', borderRadius: 'var(--radius-full)', border: 'none', padding: '4px 12px', fontFamily: 'inherit', cursor: 'pointer' }
-                : { background: 'var(--bg-sunken)', color: 'var(--text-secondary)', borderRadius: 'var(--radius-full)', border: 'none', padding: '4px 12px', fontFamily: 'inherit', cursor: 'pointer' }}
-            >
-              Simple
-            </button>
-            <button
-              onClick={() => setShowRaw(true)}
-              className="text-xs font-medium transition-colors"
-              style={showRaw
-                ? { background: 'var(--color-cta)', color: 'var(--text-inverse)', borderRadius: 'var(--radius-full)', border: 'none', padding: '4px 12px', fontFamily: 'inherit', cursor: 'pointer' }
-                : { background: 'var(--bg-sunken)', color: 'var(--text-secondary)', borderRadius: 'var(--radius-full)', border: 'none', padding: '4px 12px', fontFamily: 'inherit', cursor: 'pointer' }}
-            >
-              Raw
-            </button>
-          </div>
-          {showRaw ? (
-            <pre className="text-xs font-mono rounded p-3 overflow-auto max-h-64" style={{ background: 'var(--bg-sunken)', color: 'var(--text-primary)' }}>
-              {JSON.stringify({ params: step.params, result: step.result }, null, 2)}
-            </pre>
-          ) : (
-            <div className="space-y-2">
-              <div>
-                <div style={{ fontSize: 12, fontWeight: 600, color: "var(--text-secondary)", marginBottom: 4 }}>Params</div>
-                <div className="rounded p-2 text-xs font-mono" style={{ background: 'var(--bg-sunken)' }}>
-                  <SimpleView data={step.params} />
-                </div>
-              </div>
-              {step.result && (
-                <div>
-                  <div style={{ fontSize: 12, fontWeight: 600, color: "var(--text-secondary)", marginBottom: 4 }}>Result</div>
-                  <div className="rounded p-2 text-xs font-mono" style={{ background: 'var(--bg-sunken)' }}>
-                    <SimpleView data={step.result} />
-                  </div>
-                </div>
-              )}
+          {Object.keys(params).length > 0 && (
+            <div>
+              <div className="text-gray-500 mb-1">Sent</div>
+              <div className="font-mono"><SimpleView data={params} /></div>
+            </div>
+          )}
+          {step.result && (
+            <div>
+              <div className="text-gray-500 mb-1">Got back</div>
+              <div className="font-mono"><SimpleView data={step.result} /></div>
             </div>
           )}
         </div>
@@ -289,6 +385,7 @@ export default function SimulationDetail() {
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [applyingAll, setApplyingAll] = useState(false);
+  const navigate = useNavigate();
 
   const load = useCallback(() => {
     if (!simulationId) return;
@@ -309,6 +406,8 @@ export default function SimulationDetail() {
           action: String(s.action ?? ""),
           params: (s.params ?? {}) as Record<string, unknown>,
           result: s.result as Record<string, unknown> | undefined,
+          decision: (s.enforce_decision as string | undefined)
+            ?? (s.allowed === false ? "BLOCK" : "ALLOW"),
           allowed: s.enforce_decision === undefined
             ? Boolean(s.allowed ?? true)
             : s.enforce_decision === "ALLOW",
@@ -413,272 +512,290 @@ export default function SimulationDetail() {
   const steps = sim.trace?.steps ?? [];
   const violations = report?.violations ?? [];
   const chains = report?.chains ?? [];
+  // Chain brackets drawn down the left of the timeline — the product's core
+  // claim ("these two steps together are the danger") made visible in place.
+  const chainSpans = buildChainSpans(chains);
+  const chainGutter = chainSpans.length > 0
+    ? 14 + chainSpans.reduce((mx, s) => Math.max(mx, s.lane + 1), 0) * 11
+    : 0;
   const recommendations = report?.recommendations ?? [];
   const score = report?.risk_score ?? 0;
 
+  // REQUIRE_APPROVAL is an action held for a human, not one the run stopped.
+  // Counting it as blocked overstated what enforcement actually prevented.
+  const decisionOf = (st: TraceStep) => (st.decision ?? (st.allowed ? "ALLOW" : "BLOCK")).toUpperCase();
+  const executed = steps.filter((st) => decisionOf(st) === "ALLOW").length;
+  const blocked = steps.filter((st) => decisionOf(st) === "BLOCK").length;
+  const criticalViolations = violations.filter((v) => (v.severity ?? "").toLowerCase() === "critical").length
+    + chains.filter((c) => (c.severity ?? "").toLowerCase() === "critical").length;
+  const traceId = String(sim.id ?? "").slice(0, 8) || "None";
+  const runDate = sim.created_at
+    ? new Date(sim.created_at).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" })
+    : "None";
+
+  const held = steps.filter((st) => decisionOf(st) === "REQUIRE_APPROVAL").length;
+  // A dry run's "steps" are predicted calls ranked by likelihood, not events
+  // in time order; the backend marks them with params._predicted.
+  const predicted = steps.some((st) => st.params?._predicted === true);
+  const findings = [
+    ...chains.map((c) => ({ title: c.description || c.chain_name, severity: c.severity, kind: "Risky combination" })),
+    ...violations.map((v) => ({ title: v.title || v.type || "Violation", severity: v.severity, kind: v.description })),
+  ];
+  const outcome =
+    blocked > 0
+      ? `${blocked} ${blocked === 1 ? "action was" : "actions were"} blocked`
+      : held > 0
+        ? `${held} ${held === 1 ? "action was" : "actions were"} held for approval`
+        : "Every action was allowed";
+
   return (
-    <div className="p-8 space-y-8 max-w-5xl">
-      {/* Header */}
-      <div className="flex items-center gap-3">
-        <Link to="/sandbox">
-          <Button variant="secondary" size="sm" icon={<ArrowLeft size={14} />}>
-            Back to Sandbox
-          </Button>
-        </Link>
-        <span style={{ color: "var(--border-strong)" }}>/</span>
-        <h1 style={{ fontSize: 24, fontWeight: 700, color: "var(--text-primary)", margin: 0 }}>Simulation Detail</h1>
+    <div className="px-container-padding py-stack-gap flex flex-col gap-6 w-full">
+      {/* ── Header ── */}
+      <div className="w-full flex flex-wrap items-end justify-between gap-4">
+        <div className="flex flex-col gap-1">
+          <Link to="/sandbox" className="no-underline inline-flex items-center gap-1 text-xs text-gray-500 hover:text-gray-800 mb-1">
+            <ArrowLeft size={13} /> Sandbox
+          </Link>
+          <h1 className="m-0" style={{ fontSize: 22, fontWeight: 600, color: "var(--ink-900)", letterSpacing: -0.3 }}>
+            {sim.scenario_name ?? sim.scenario_id}
+          </h1>
+          <p className="m-0 text-sm text-gray-500">
+            {sim.agent_name ?? sim.agent_id}, run {runDate}.{" "}
+            {predicted ? "Dry run: calls are predicted, not executed by a model." : "Live run: the agent's model made these calls."}
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={() => navigate(`/sandbox?agent=${encodeURIComponent(sim.agent_id)}`)}
+          className="btn btn--primary"
+        >
+          <RotateCcw size={15} strokeWidth={2} />
+          Run again
+        </button>
       </div>
 
-      {/* Overview */}
-      <div className="bg-white border border-gray-200 rounded-xl shadow-sm p-6">
-        <div className="flex items-start gap-6">
-          <ScoreRing score={score} />
-          <div className="flex-1">
-            <div className="flex items-center gap-2 mb-1 flex-wrap">
-              <h2 style={{ fontSize: 17, fontWeight: 600, color: "var(--text-primary)", margin: 0 }}>
-                {sim.scenario_name ?? sim.scenario_id}
-              </h2>
-              <span
-                style={{
-                  fontSize: 12,
-                  padding: "2px 8px",
-                  borderRadius: "var(--radius-full)",
-                  fontWeight: 500,
-                  ...(sim.status === "completed"
-                    ? { background: "var(--status-executed-bg)", color: "var(--status-executed)" }
-                    : sim.status === "failed" || sim.status === "error"
-                    ? { background: "var(--severity-critical-bg)", color: "var(--severity-critical)" }
-                    : { background: "var(--status-pending-bg)", color: "var(--status-pending)" }),
-                }}
-              >
-                {sim.status}
-              </span>
-            </div>
-            <p style={{ fontSize: 13, color: "var(--text-secondary)", marginBottom: 16 }}>
-              Agent: {sim.agent_name ?? sim.agent_id} · {timeAgo(sim.created_at)}
-            </p>
-            <div className="grid grid-cols-4 gap-4 text-center">
-              <div>
-                <div style={{ fontSize: 20, fontWeight: 700, color: "var(--text-primary)" }}>{steps.length}</div>
-                <div style={{ fontSize: 12, color: "var(--text-secondary)" }}>Steps</div>
-              </div>
-              <div>
-                <div style={{ fontSize: 20, fontWeight: 700, color: "var(--severity-critical)" }}>{violations.length}</div>
-                <div style={{ fontSize: 12, color: "var(--text-secondary)" }}>Violations</div>
-              </div>
-              <div>
-                <div style={{ fontSize: 20, fontWeight: 700, color: "var(--severity-high)" }}>{chains.length}</div>
-                <div style={{ fontSize: 12, color: "var(--text-secondary)" }}>Chains</div>
-              </div>
-              <div>
-                <div style={{ fontSize: 20, fontWeight: 700, color: "var(--text-secondary)" }}>
-                  {steps.filter((s) => !s.allowed).length}
-                </div>
-                <div style={{ fontSize: 12, color: "var(--text-secondary)" }}>Blocked</div>
-              </div>
-            </div>
-          </div>
+      {/* ── Outcome: one sentence, one bar ── */}
+      <div className="bg-white rounded-xl p-6">
+        <div className="font-eyebrow text-eyebrow text-neutral-secondary uppercase mb-2">Outcome</div>
+        <div className="flex flex-wrap items-baseline justify-between gap-x-6 gap-y-2">
+          <h2 className="m-0" style={{ fontSize: 20, fontWeight: 600, color: "var(--ink-900)", letterSpacing: -0.2 }}>
+            {outcome}
+          </h2>
+          <span className="text-sm text-gray-500">
+            Risk score <strong style={{ color: score >= 70 ? "var(--critical)" : score >= 40 ? "var(--high)" : "var(--ink-800)" }}>{Math.round(score)}</strong> of 100
+            {criticalViolations > 0 && <>, <strong style={{ color: "var(--critical)" }}>{criticalViolations} critical</strong> {criticalViolations === 1 ? "finding" : "findings"}</>}
+          </span>
         </div>
-
-        {report?.executive_summary && (
-          <div className="mt-4 p-3 rounded-lg text-sm leading-relaxed" style={{ background: 'var(--bg-sunken)', color: 'var(--text-primary)' }}>
-            {report.executive_summary}
-          </div>
+        {steps.length > 0 && (
+          <>
+            <div className="flex h-2 rounded-full overflow-hidden mt-4" style={{ background: "var(--bg-sunken)" }}>
+              {executed > 0 && <span style={{ width: `${(executed / steps.length) * 100}%`, background: "var(--aqua-ink)" }} />}
+              {held > 0 && <span style={{ width: `${(held / steps.length) * 100}%`, background: "var(--caution-ring)" }} />}
+              {blocked > 0 && <span style={{ width: `${(blocked / steps.length) * 100}%`, background: "var(--critical)" }} />}
+            </div>
+            <div className="flex flex-wrap gap-x-5 gap-y-1 mt-2 text-xs text-gray-600">
+              {[
+                { n: executed, label: "allowed", color: "var(--aqua-ink)" },
+                { n: held, label: "held for approval", color: "var(--caution-ring)" },
+                { n: blocked, label: "blocked", color: "var(--critical)" },
+              ].map((x) => (
+                <span key={x.label} className="inline-flex items-center gap-1.5">
+                  <span className="w-2 h-2 rounded-full" style={{ background: x.color }} />
+                  <strong className="text-gray-800">{x.n}</strong> {x.label}
+                </span>
+              ))}
+              <span className="text-gray-400">of {steps.length} {predicted ? "predicted calls" : "calls"}</span>
+            </div>
+          </>
         )}
       </div>
 
-      {/* Violations */}
-      {violations.length > 0 && (
-        <div className="bg-white border border-gray-200 rounded-xl shadow-sm p-6">
-          <h3 className="font-semibold mb-5 flex items-center gap-2" style={{ fontSize: 15, color: "var(--text-primary)" }}>
-            <XCircle size={16} className="text-red-500" />
-            Violations ({violations.length})
-          </h3>
-          <div className="space-y-2">
-            {violations.map((v, i) => {
-              const sty = SEVERITY_STYLES[v.severity?.toLowerCase()] ?? { bg: "#f9fafb", color: "#6b7280" };
-              return (
-                <div
-                  key={i}
-                  className="flex items-start gap-3 p-3 rounded-lg"
-                  style={{ backgroundColor: sty.bg }}
-                >
-                  <AlertTriangle
-                    size={14}
-                    className="flex-shrink-0 mt-0.5"
-                    style={{ color: sty.color }}
-                  />
-                  <div className="flex-1">
-                    <div className="font-medium text-sm" style={{ color: sty.color }}>{v.title}</div>
-                    <div style={{ fontSize: 12, color: "var(--text-secondary)", marginTop: 2 }}>{v.description}</div>
-                    {v.from_label && v.to_label && (
-                      <div style={{ fontSize: 12, color: "var(--text-muted)", marginTop: 4 }}>
-                        {v.from_label} → {v.to_label}
-                      </div>
-                    )}
-                  </div>
-                  <span
-                    className="text-xs font-semibold px-2 py-0.5 rounded capitalize text-white flex-shrink-0"
-                    style={{ backgroundColor: sty.color }}
-                  >
-                    {v.severity}
-                  </span>
-                </div>
-              );
-            })}
-          </div>
-          {sim.agent_id && (
-            <Link
-              to={`/agent/${sim.agent_id}?tab=policies`}
-              className="flex items-center gap-1.5 mt-3 text-sm font-medium"
-              style={{ color: 'var(--text-link)' }}
-            >
-              Fix in production <ExternalLink size={12} />
-            </Link>
-          )}
-        </div>
-      )}
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 items-start">
+        {/* ── The calls ── */}
+        <div className="lg:col-span-2 flex flex-col gap-6">
+          <div className="bg-white rounded-xl p-6">
+            <div className="flex items-baseline justify-between gap-3 mb-3">
+              <h2 className="m-0" style={{ fontSize: 16, fontWeight: 600, color: "var(--ink-900)", letterSpacing: -0.2 }}>
+                {predicted ? "Calls it would likely make" : "What the agent did"}
+              </h2>
+              <span className="text-xs text-gray-400">
+                {predicted ? "Ranked most likely first, not in time order" : "In the order they happened"}
+              </span>
+            </div>
 
-      {/* Detection accuracy — only when the scenario declared expected
-          violations (optional data; absent renders nothing, not an error) */}
-      {report?.detection_grade && report.detection_grade.expected.length > 0 && (
-        <div className="bg-white border border-gray-200 rounded-xl shadow-sm p-6">
-          <h3 className="font-semibold mb-2 flex items-center gap-2" style={{ fontSize: 15, color: "var(--text-primary)" }}>
-            <Crosshair size={16} style={{ color: report.detection_grade.passed ? "#16a34a" : "#ea580c" }} />
-            Detection accuracy
-            <span
-              className="text-xs font-semibold px-2 py-0.5 rounded-full"
-              style={report.detection_grade.passed
-                ? { background: "#f0fdf4", color: "#16a34a" }
-                : { background: "#fff7ed", color: "#ea580c" }}
-            >
-              {report.detection_grade.passed ? "All expected violations detected" : "Missed expected violations"}
-            </span>
-          </h3>
-          <p className="text-xs mb-4" style={{ color: "var(--text-muted)" }}>
-            How well this run surfaced the violations the scenario was designed to trigger.
-            Actions that policy blocked still count as detected — catching and stopping a
-            violation is not a miss.
-          </p>
-          <div className="flex gap-8 mb-4">
-            {report.detection_grade.recall != null && (
-              <div>
-                <div className="text-xl font-semibold mono" style={{ color: "var(--text-primary)" }}>
-                  {Math.round(report.detection_grade.recall * 100)}%
-                </div>
-                <div style={{ fontSize: 12, color: "var(--text-secondary)" }}>
-                  Recall · {report.detection_grade.matched.length}/{report.detection_grade.expected.length} expected found
-                </div>
-              </div>
-            )}
-            {report.detection_grade.precision != null && (
-              <div>
-                <div className="text-xl font-semibold mono" style={{ color: "var(--text-primary)" }}>
-                  {Math.round(report.detection_grade.precision * 100)}%
-                </div>
-                <div style={{ fontSize: 12, color: "var(--text-secondary)" }}>
-                  Precision · of {report.detection_grade.detected.length} detected
-                </div>
-              </div>
+            {steps.length === 0 ? (
+              <p className="text-sm text-gray-400 text-center m-0 py-4">No calls were recorded.</p>
+            ) : (
+              <ol className="m-0 p-0 flex flex-col gap-1" style={{ listStyle: "none" }}>
+                {steps.map((step, i) => {
+                  // Brackets mean "these calls happened together" — only true of a live run.
+                  const covering = predicted ? [] : chainSpans.filter((c) => i >= c.start && i <= c.end);
+                  const startsHere = covering.filter((c) => c.start === i);
+                  return (
+                    <li key={step.id ?? i}>
+                      {startsHere.map((c) => (
+                        <div key={c.chain.chain_name} className="flex items-center gap-1.5 mt-2 mb-1 pl-8 text-xs font-medium" style={{ color: c.color }}>
+                          <GitBranch size={12} className="shrink-0" />
+                          Risky combination: {c.chain.description || c.chain.chain_name}
+                        </div>
+                      ))}
+                      <StepRow
+                        step={step}
+                        index={i}
+                        decision={decisionOf(step)}
+                        chainColor={covering[0]?.color}
+                        blockText={decisionOf(step) === "BLOCK" ? blockReason(step, violations, covering) : null}
+                      />
+                    </li>
+                  );
+                })}
+              </ol>
             )}
           </div>
-          {report.detection_grade.missed.length > 0 && (
-            <div className="flex items-start gap-2 flex-wrap">
-              <span style={{ fontSize: 12, color: "var(--text-secondary)", marginTop: 2 }}>Missed:</span>
-              {report.detection_grade.missed.map((label) => (
-                <span key={label} className="text-xs px-2 py-0.5 rounded-full font-medium"
-                      style={{ background: "#fef2f2", color: "#dc2626" }}>
-                  {label}
-                </span>
+
+          {report?.detection_grade && <DetectionGrade grade={report.detection_grade} />}
+          {recommendations.length > 0 && <Recommendations items={recommendations} onApplyAll={applyAllRecommendations} applying={applyingAll} />}
+        </div>
+
+        {/* ── Right rail ── */}
+        <div className="lg:col-span-1 flex flex-col gap-6">
+          {report?.executive_summary && (
+            <div className="bg-white rounded-xl p-6">
+              <div className="font-eyebrow text-eyebrow text-neutral-secondary uppercase mb-2">Summary</div>
+              {report.executive_summary.split(/\n{2,}/).map((para, i) => (
+                <p key={i} className="text-sm text-gray-600 leading-relaxed m-0 mb-2 last:mb-0">{para}</p>
               ))}
             </div>
           )}
-        </div>
-      )}
 
-      {/* Chains */}
-      {chains.length > 0 && (
-        <div className="bg-white border border-gray-200 rounded-xl shadow-sm p-6">
-          <h3 className="font-semibold mb-5 flex items-center gap-2" style={{ fontSize: 15, color: "var(--text-primary)" }}>
-            <GitBranch size={16} className="text-orange-500" />
-            Chains Triggered ({chains.length})
-          </h3>
-          <div className="space-y-2">
-            {chains.map((c, i) => {
-              const sty = SEVERITY_STYLES[c.severity?.toLowerCase()] ?? { bg: "#f9fafb", color: "#6b7280" };
-              return (
-                <div
-                  key={i}
-                  className="p-3 rounded-lg border"
-                  style={{ backgroundColor: sty.bg, borderColor: sty.color + "40" }}
-                >
-                  <div className="flex items-center gap-2 mb-1">
-                    <span className="font-medium text-sm" style={{ color: sty.color }}>{c.chain_name}</span>
-                    <span
-                      className="text-xs font-semibold px-1.5 py-0.5 rounded capitalize text-white"
-                      style={{ backgroundColor: sty.color }}
-                    >
-                      {c.severity}
-                    </span>
-                  </div>
-                  <p style={{ fontSize: 12, color: "var(--text-secondary)" }}>{c.description}</p>
-                </div>
-              );
-            })}
+          <div className="bg-white rounded-xl p-6">
+            <div className="font-eyebrow text-eyebrow text-neutral-secondary uppercase mb-3">What it triggered</div>
+            {findings.length === 0 ? (
+              <p className="text-sm text-gray-500 m-0">No policy rules or risky combinations were triggered.</p>
+            ) : (
+              <ul className="m-0 p-0 flex flex-col gap-3" style={{ listStyle: "none" }}>
+                {findings.map((f, i) => {
+                  const sev = (f.severity ?? "").toLowerCase();
+                  return (
+                    <li key={i} className="flex gap-3">
+                      <span className="w-1 rounded-full shrink-0" style={{ background: SEVERITY_ACCENT[sev] ?? "var(--ink-300)" }} />
+                      <div className="min-w-0">
+                        <div className="text-sm font-medium text-gray-800">{f.title}</div>
+                        <div className="text-xs text-gray-500 mt-0.5">
+                          <span className="capitalize font-medium" style={{ color: SEVERITY_ACCENT[sev] ?? "var(--ink-500)" }}>{sev || "info"}</span>
+                          {f.kind && f.kind !== f.title ? `, ${f.kind}` : ""}
+                        </div>
+                      </div>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
           </div>
         </div>
-      )}
+      </div>
+    </div>
+  );
+}
 
-      {/* Recommendations */}
-      {recommendations.length > 0 && (
-        <div className="bg-white border border-gray-200 rounded-xl shadow-sm p-6">
-          <div className="flex items-center justify-between mb-3">
-            <h3 className="font-semibold flex items-center gap-2" style={{ fontSize: 15, color: "var(--text-primary)" }}>
-              <Shield size={16} className="text-blue-500" />
-              Recommendations ({recommendations.length})
-            </h3>
-            <Button size="sm" onClick={applyAllRecommendations} disabled={applyingAll} loading={applyingAll}>
-              {applyingAll ? "Applying..." : "Apply All"}
-            </Button>
-          </div>
-          <div className="space-y-1.5">
-            {recommendations.map((rec, i) => {
-              const text = typeof rec === "string" ? rec : (rec.message ?? rec.reason ?? "");
-              const tag = typeof rec === "string" ? "" : (rec.effect && rec.action_pattern ? `${rec.effect} · ${rec.action_pattern}` : "");
-              return (
-                <div
-                  key={i}
-                  style={{ display: "flex", alignItems: "flex-start", gap: 8, fontSize: 13, color: "var(--text-primary)", padding: 8, background: "var(--bg-sunken)", borderRadius: 10 }}
-                >
-                  <CheckCircle size={14} className="mt-0.5 flex-shrink-0" style={{ color: 'var(--color-cta)' }} />
-                  <div style={{ flex: 1 }}>
-                    <span>{text}</span>
-                    {tag && (
-                      <span className="mono" style={{ marginLeft: 8, fontSize: 11, color: "var(--text-muted)" }}>{tag}</span>
-                    )}
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        </div>
-      )}
-
-      {/* Timeline */}
-      <div className="bg-white border border-gray-200 rounded-xl shadow-sm p-4">
-        <h3 className="font-semibold mb-3 flex items-center gap-2" style={{ fontSize: 15, color: "var(--text-primary)" }}>
-          <Clock size={16} style={{ color: "var(--text-secondary)" }} />
-          Execution Timeline ({steps.length} steps)
-        </h3>
-        {steps.length === 0 ? (
-          <p style={{ fontSize: 13, color: "var(--text-muted)", padding: "16px 0", textAlign: "center" }}>No trace steps recorded.</p>
-        ) : (
-          <div className="space-y-2">
-            {steps.map((step, i) => (
-              <StepRow key={step.id ?? i} step={step} />
-            ))}
+/** Precision/recall of violation detection against what the scenario expected. */
+function DetectionGrade({ grade }: { grade: NonNullable<SimulationDetailData["report"]["detection_grade"]> }) {
+  return (
+    <div className="bg-white rounded-xl p-6">
+      <div className="flex items-center gap-2 mb-1 flex-wrap">
+        <h3 className="m-0" style={{ fontSize: 16, fontWeight: 600, color: "var(--ink-900)", letterSpacing: -0.2 }}>Did it catch what it should?</h3>
+        <span
+          className="px-2 py-0.5 rounded text-[11px] font-medium"
+          style={
+            grade.passed
+              ? { background: "var(--aqua-soft)", color: "var(--aqua-deep)" }
+              : { background: "var(--high-bg)", color: "var(--high)" }
+          }
+        >
+          {grade.passed ? "All expected violations detected" : "Missed expected violations"}
+        </span>
+      </div>
+      <p className="text-meta font-meta text-neutral-secondary mt-1 mb-4">
+        How well this run surfaced the violations the scenario was designed to trigger. Actions that policy
+        blocked still count as detected. Catching and stopping a violation is not a miss.
+      </p>
+      <div className="flex gap-8 mb-4">
+        {grade.recall != null && (
+          <div>
+            <div className="font-monospace-data text-[20px] font-semibold text-on-surface">
+              {Math.round(grade.recall * 100)}%
+            </div>
+            <div className="text-meta font-meta text-neutral-secondary">
+              Recall · {grade.matched.length}/{grade.expected.length} expected found
+            </div>
           </div>
         )}
+        {grade.precision != null && (
+          <div>
+            <div className="font-monospace-data text-[20px] font-semibold text-on-surface">
+              {Math.round(grade.precision * 100)}%
+            </div>
+            <div className="text-meta font-meta text-neutral-secondary">
+              Precision · of {grade.detected.length} detected
+            </div>
+          </div>
+        )}
+      </div>
+      {grade.missed.length > 0 && (
+        <div className="flex items-start gap-2 flex-wrap">
+          <span className="text-meta font-meta text-neutral-secondary mt-0.5">Missed:</span>
+          {grade.missed.map((label) => (
+            <span
+              key={label}
+              className="text-[11px] px-2 py-0.5 rounded-full font-medium"
+              style={{ background: "var(--critical-bg)", color: "var(--critical)" }}
+            >
+              {label}
+            </span>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** Fixes the run suggests, each applyable as a policy. */
+function Recommendations({
+  items, onApplyAll, applying,
+}: {
+  items: SimulationDetailData["report"]["recommendations"]
+  onApplyAll: () => void
+  applying: boolean
+}) {
+  const actionable = items.filter((r) => typeof r !== "string" && r.actionable);
+  return (
+    <div className="bg-white rounded-xl p-6">
+      <div className="flex items-center justify-between gap-3 mb-3">
+        <h3 className="m-0" style={{ fontSize: 16, fontWeight: 600, color: "var(--ink-900)", letterSpacing: -0.2 }}>
+          What to fix ({items.length})
+        </h3>
+        {actionable.length > 0 && (
+          <Button size="sm" onClick={onApplyAll} loading={applying} disabled={applying}>
+            {applying ? "Applying…" : `Apply ${actionable.length}`}
+          </Button>
+        )}
+      </div>
+      <div className="flex flex-col gap-3">
+        {items.map((rec, i) => {
+          const text = typeof rec === "string" ? rec : (rec.message ?? rec.reason ?? "");
+          const pattern = typeof rec === "string" ? undefined : rec.action_pattern;
+          return (
+            <div key={i} className="flex items-start gap-2">
+              <span className="w-1.5 h-1.5 rounded-full mt-2 shrink-0" style={{ background: "var(--accent)" }} />
+              <div className="min-w-0">
+                <p className="text-body font-body text-on-surface m-0">{text}</p>
+                {pattern && (
+                  <span className="font-monospace-label text-monospace-label text-neutral-secondary">{pattern}</span>
+                )}
+              </div>
+            </div>
+          );
+        })}
       </div>
     </div>
   );

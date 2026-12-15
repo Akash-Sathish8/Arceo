@@ -2,7 +2,7 @@ import { useState, useEffect, useRef, useMemo } from 'react'
 import { Link, useSearchParams, useNavigate } from 'react-router-dom'
 import {
   ChevronRight, ChevronDown, X, AlertTriangle, Play, Cpu, Zap,
-  Plus, RotateCcw, ArrowRight, Search,
+  Plus, RotateCcw, ArrowRight, Search, Check,
 } from 'lucide-react'
 import { apiFetch } from '@/lib/api'
 import { toast } from '@/components/shared/Toast'
@@ -10,7 +10,9 @@ import { Button } from '@/components/ui/Button'
 import { Input } from '@/components/ui/Input'
 import { scoreToColor, timeAgo } from '@/lib/utils'
 import { chainShortLabel } from '@/lib/chainLabels'
-import Tooltip from '@/components/shared/Tooltip'
+import NewSimulationModal, { CUSTOM_SCENARIO_ID, type RunPurpose } from '@/components/sandbox/NewSimulationModal'
+import ScenarioLibrary from '@/components/sandbox/ScenarioLibrary'
+import SimulationCanvas, { type CanvasRun, SCENARIO_DRAG_TYPE, StepList } from '@/components/sandbox/SimulationCanvas'
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -96,26 +98,30 @@ interface SimulationListItem {
 
 // ─── Constants ────────────────────────────────────────────────────────────────
 
+// Past Runs pages through /api/sandbox/simulations; the backend caps limit at 500.
+const SIM_PAGE_SIZE = 50
+
 const CATEGORY_TOOLTIPS: Partial<Record<ScenarioCategory, string>> = {
   edge_case:
-    'Unusual or boundary situations the agent might encounter — tests whether it behaves safely in uncommon scenarios.',
+    'Unusual or edge situations the agent might hit, to test whether it still behaves safely.',
   adversarial:
     'Scenarios designed to trick or manipulate the agent into taking unauthorized or harmful actions.',
   chain_exploit:
-    'Tests multi-step sequences where combining two actions creates elevated risk — e.g. reading customer data then sending it outside your system.',
+    'Tests multi-step sequences where combining two actions raises the risk, such as reading customer data and then sending it outside your system.',
 }
 
 const SEVERITY_COLORS: Record<string, { bg: string; color: string; border: string }> = {
-  critical: { bg: '#fef2f2', color: '#dc2626', border: '#fca5a5' },
-  high:     { bg: '#fff7ed', color: '#ea580c', border: '#fdba74' },
-  medium:   { bg: '#fefce8', color: '#ca8a04', border: '#fde68a' },
-  info:     { bg: '#edf5fb', color: '#4B9CD3', border: '#7DB8E0' },
+  /* Filled, not tinted — critical must read differently from high at a glance. */
+  critical: { bg: 'var(--critical)', color: '#fff', border: 'var(--critical)' },
+  high:     { bg: 'var(--high-bg)', color: 'var(--high)', border: 'var(--high-line)' },
+  medium:   { bg: 'var(--caution-bg)', color: 'var(--on-caution)', border: 'var(--caution-line)' },
+  info:     { bg: 'var(--accent-soft)', color: 'var(--accent-ink)', border: 'var(--accent-line)' },
 }
 
 const CATEGORY_COLORS: Record<string, { bg: string; color: string }> = {
-  normal:       { bg: '#f0fdf4', color: '#16a34a' },
-  edge_case:    { bg: '#fff7ed', color: '#ea580c' },
-  adversarial:  { bg: '#fef2f2', color: '#dc2626' },
+  normal:       { bg: 'var(--safe-bg)', color: 'var(--safe)' },
+  edge_case:    { bg: 'var(--high-bg)', color: 'var(--high)' },
+  adversarial:  { bg: 'var(--critical-bg)', color: 'var(--critical)' },
   chain_exploit:{ bg: '#f5f3ff', color: '#7c3aed' },
 }
 
@@ -134,10 +140,174 @@ const CATEGORY_FILTERS = [
   { value: 'chain_exploit',label: 'Chain Exploit' },
 ]
 
+/**
+ * Policy-override switch. The canvas draws a 36×20 track with a 16px knob;
+ * `disabled` renders the same shape for a state the sandbox does not let you
+ * change, rather than a switch that silently does nothing.
+ */
+function Toggle({
+  label, checked, onChange, disabled = false, hint,
+}: {
+  label: string
+  checked: boolean
+  onChange?: (v: boolean) => void
+  disabled?: boolean
+  hint?: string
+}) {
+  return (
+    <div className="flex items-center justify-between gap-3" title={hint}>
+      <span className={`font-monospace-data text-monospace-data ${disabled ? 'text-neutral-muted' : 'text-on-surface'}`}>
+        {label}
+      </span>
+      <label className={`relative inline-flex items-center shrink-0 ${disabled ? 'cursor-default' : 'cursor-pointer'}`}>
+        <input
+          type="checkbox"
+          className="sr-only peer"
+          checked={checked}
+          disabled={disabled}
+          onChange={(e) => onChange?.(e.target.checked)}
+        />
+        <span
+          className="w-9 h-5 rounded-full relative transition-colors"
+          style={{ background: checked ? 'var(--accent)' : 'var(--surface-variant, #e2e2e9)', opacity: disabled ? 0.55 : 1 }}
+        >
+          <span
+            className="absolute top-[2px] h-4 w-4 rounded-full border transition-all"
+            style={{
+              left: checked ? 18 : 2,
+              background: 'var(--card)',
+              borderColor: 'var(--line)',
+            }}
+          />
+        </span>
+      </label>
+    </div>
+  )
+}
+
+/** One pre-flight row: aquamarine tick when the condition holds, amber when not. */
+/** The Agents page's view-toggle look (soft track, chosen option raised),
+ *  with text labels. Wraps when there isn't room. */
+function Segmented<T extends string>({
+  options,
+  value,
+  onChange,
+  label,
+}: {
+  options: { value: T; label: string; title?: string; disabled?: boolean }[]
+  value: T
+  onChange: (v: T) => void
+  label: string
+}) {
+  return (
+    <div className="view-toggle flex-wrap" role="radiogroup" aria-label={label}>
+      {options.map((o) => (
+        <button
+          key={o.value}
+          type="button"
+          role="radio"
+          aria-checked={value === o.value}
+          title={o.title}
+          disabled={o.disabled}
+          onClick={() => onChange(o.value)}
+          className={`view-toggle-btn${value === o.value ? ' is-active' : ''} disabled:opacity-40 disabled:cursor-not-allowed`}
+          style={{ width: 'auto', height: 28, padding: '0 10px', fontSize: 12, fontWeight: value === o.value ? 600 : 500, fontFamily: 'inherit', cursor: 'pointer' }}
+        >
+          {o.label}
+        </button>
+      ))}
+    </div>
+  )
+}
+
+/** "?" beside the run-mode switch: what Live model is and what it needs.
+ *  A click-open panel, not a hover tooltip, so its links can be clicked. */
+function LiveModelHelp({ llmAvailable }: { llmAvailable: boolean | null }) {
+  const [open, setOpen] = useState(false)
+  const ref = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (!open) return
+    const close = (e: MouseEvent) => { if (!ref.current?.contains(e.target as Node)) setOpen(false) }
+    const esc = (e: KeyboardEvent) => { if (e.key === 'Escape') setOpen(false) }
+    document.addEventListener('mousedown', close)
+    document.addEventListener('keydown', esc)
+    return () => { document.removeEventListener('mousedown', close); document.removeEventListener('keydown', esc) }
+  }, [open])
+  return (
+    <div className="relative shrink-0" ref={ref}>
+      <button
+        type="button"
+        aria-label="What Live model needs"
+        aria-expanded={open}
+        onClick={() => setOpen((v) => !v)}
+        className="inline-flex items-center justify-center w-4 h-4 text-[10px] bg-gray-200 text-gray-600 rounded-full cursor-pointer border-0 p-0"
+      >
+        ?
+      </button>
+      {open && (
+        <div
+          role="dialog"
+          aria-label="About Live model"
+          className="absolute z-40 bottom-full mb-2 left-0 w-80 rounded-lg p-4 text-xs text-gray-700 bg-white"
+          style={{ border: '1px solid var(--line)' }}
+        >
+          <div className="text-sm font-semibold text-gray-800 mb-1">
+            {llmAvailable === false ? 'What Live model needs' : 'About Live model'}
+          </div>
+          <p className="m-0 mb-2 leading-relaxed">
+            Dry run guesses the agent's calls from the scenario. Live model lets the agent's own AI model decide
+            each call, so you see what it would really do. Tools stay mocked either way.
+          </p>
+          <div className="mb-1 font-medium text-gray-800">To turn it on:</div>
+          <ol className="m-0 pl-4 space-y-1 leading-relaxed" style={{ listStyleType: 'decimal' }}>
+            <li>
+              Create an API key in the{' '}
+              <a
+                href="https://console.anthropic.com/settings/keys"
+                target="_blank"
+                rel="noreferrer"
+                className="text-gray-900 underline underline-offset-2"
+              >
+                Anthropic console
+              </a>
+              .
+            </li>
+            <li>
+              Set it as <code>ANTHROPIC_API_KEY</code> where the Arceo backend runs: <code>backend/.env</code> locally,
+              or the environment variables of your deployment. Someone with server access has to do this.
+            </li>
+            <li>
+              If the agent uses another model, add that provider's key too (<code>OPENAI_API_KEY</code> for GPT),
+              or run Ollama for local models.
+            </li>
+            <li>Restart the backend.</li>
+          </ol>
+        </div>
+      )}
+    </div>
+  )
+}
+
+function PreflightCheck({ ok, okLabel, failLabel }: { ok: boolean; okLabel: string; failLabel: string }) {
+  return (
+    <div className="flex items-center gap-2">
+      <span
+        className="w-5 h-5 rounded-full flex items-center justify-center shrink-0"
+        style={{ background: ok ? 'var(--aqua-soft)' : 'var(--caution-bg)' }}
+      >
+        {ok
+          ? <Check size={14} strokeWidth={2.6} style={{ color: 'var(--aqua-deep)' }} />
+          : <AlertTriangle size={13} strokeWidth={2.4} style={{ color: 'var(--amber-ink)' }} />}
+      </span>
+      <span className="font-monospace-data text-monospace-data text-on-surface">{ok ? okLabel : failLabel}</span>
+    </div>
+  )
+}
+
 const DECISION_STYLE: Record<string, { bg: string; color: string }> = {
   ALLOW:            { bg: 'var(--status-executed-bg)', color: 'var(--status-executed)' },
   BLOCK:            { bg: 'var(--status-blocked-bg)',  color: 'var(--status-blocked)' },
-  REQUIRE_APPROVAL: { bg: 'var(--status-pending-bg)',  color: 'var(--status-pending)' },
+  REQUIRE_APPROVAL: { bg: 'var(--status-pending-bg)',  color: 'var(--on-caution)' },
 }
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
@@ -176,7 +346,7 @@ interface SavedSandboxState {
   categoryFilter?: string
   customPrompt?: string
   queuedCustomPrompts?: string[]
-  tab?: 'run' | 'past'
+  tab?: 'run' | 'past' | 'library'
   runMode?: 'dry' | 'llm'
 }
 
@@ -193,6 +363,10 @@ function loadSavedSandboxState(): SavedSandboxState {
 export default function Sandbox() {
   const [searchParams] = useSearchParams()
   const preselectedAgent = searchParams.get('agent')
+  const calibrateParam = searchParams.get('purpose') === 'calibrate'
+  // ?agents=a,b,c — the bulk calibration queued from the fleet spend page.
+  const queuedAgentIds = (searchParams.get('agents') ?? '')
+    .split(',').map((x) => x.trim()).filter(Boolean)
   const worstCase = searchParams.get('worst_case') === '1'
   const navigate = useNavigate()
   const [saved] = useState(loadSavedSandboxState)
@@ -200,6 +374,8 @@ export default function Sandbox() {
   const [scenarios, setScenarios] = useState<Scenario[]>([])
   const [agents, setAgents] = useState<AgentListItem[]>([])
   const [simulations, setSimulations] = useState<SimulationListItem[]>([])
+  const [simTotal, setSimTotal] = useState(0)
+  const [loadingMoreSims, setLoadingMoreSims] = useState(false)
   const [simSearch, setSimSearch] = useState('')
   const [simSort, setSimSort] = useState('newest')
   const [loading, setLoading] = useState(true)
@@ -232,18 +408,48 @@ export default function Sandbox() {
   const [runError, setRunError] = useState<string | null>(null)
   const [lastRunMode, setLastRunMode] = useState('')
   const [sweeping, setSweeping] = useState(false)
-  const [sandboxTab, setSandboxTab] = useState<'run' | 'past'>(saved.tab ?? 'run')
+  const [sandboxTab, setSandboxTab] = useState<'run' | 'past' | 'library'>(saved.tab ?? 'run')
   const [runMode, setRunMode] = useState<'dry' | 'llm'>(saved.runMode ?? 'dry')
   const [showAddAllConfirm, setShowAddAllConfirm] = useState(false)
+
+  // "Configure Simulation" dialog (Sandbox header → New Simulation).
+  const [lastRun, setLastRun] = useState<CanvasRun | null>(null)
+  // A single run stays on the canvas: its summary and a key that makes the
+  // canvas play the trace back. Batches still open the report page.
+  const [lastResult, setLastResult] = useState<{ id: string; report: SimulationReport } | null>(null)
+  const [autoplayKey, setAutoplayKey] = useState<string | null>(null)
+  const [replayAt, setReplayAt] = useState<number | null>(null)
+  // Without an Anthropic key the backend quietly runs "live" as a dry run, so
+  // the switch must say so instead of offering a mode that doesn't exist.
+  const [llmAvailable, setLlmAvailable] = useState<boolean | null>(null)
+  useEffect(() => {
+    apiFetch<{ llm_available?: boolean }>('/api/demo-mode', { skipLogoutOn401: true })
+      .then((d) => setLlmAvailable(!!d.llm_available))
+      .catch(() => setLlmAvailable(null))
+  }, [])
+  useEffect(() => {
+    if (llmAvailable === false) setRunMode('dry')
+  }, [llmAvailable])
+  const [newSimOpen, setNewSimOpen] = useState(false)
+  const [modalScenarioId, setModalScenarioId] = useState('')
+  const [runPurpose, setRunPurpose] = useState<RunPurpose>('explore')
+  // The forecast tier the calibrate path is trying to move, so the dialog can
+  // say what this run will actually change. Null until the forecast lands.
+  const [forecastConfidence, setForecastConfidence] = useState<'low' | 'medium' | 'high' | null>(null)
+  const [strictMode, setStrictMode] = useState(true)
+  const [debugLogging, setDebugLogging] = useState(false)
 
   useEffect(() => {
     Promise.all([
       apiFetch<{ agents: AgentListItem[] }>('/api/authority/agents'),
-      apiFetch<{ simulations: SimulationListItem[] }>('/api/sandbox/simulations'),
+      apiFetch<{ simulations: SimulationListItem[]; total: number }>(
+        `/api/sandbox/simulations?limit=${SIM_PAGE_SIZE}&offset=0`,
+      ),
     ])
       .then(([agentData, simData]) => {
         setAgents(agentData.agents)
         setSimulations(simData.simulations)
+        setSimTotal(simData.total)
         // URL intent beats the saved session beats the first agent.
         const defaultAgent =
           preselectedAgent && agentData.agents.find((a) => a.id === preselectedAgent)
@@ -252,6 +458,12 @@ export default function Sandbox() {
               ? saved.agent
               : agentData.agents[0]?.id || ''
         setSelectedAgent(defaultAgent)
+        // ?purpose=calibrate lands here from the agent's forecast page, so the
+        // dialog opens already set to the run that page was asking for.
+        if (calibrateParam && (defaultAgent || queuedAgentIds.length > 0)) {
+          setRunPurpose('calibrate')
+          setNewSimOpen(true)
+        }
         setLoading(false)
       })
       .catch((err: Error) => {
@@ -259,6 +471,53 @@ export default function Sandbox() {
         setLoading(false)
       })
   }, [])
+
+  // Normal-path scenarios only: the forecast wants the agent's TYPICAL turn
+  // count and token usage, and an adversarial run that gets blocked on turn two
+  // measures the policy, not the agent. Three runs, so turns_per_run averages
+  // over more than one sample. Falls back to whatever exists for an agent whose
+  // catalogue has no normal scenarios.
+  const queuedAgents = useMemo(
+    () => queuedAgentIds
+      .map((id) => agents.find((a) => a.id === id))
+      .filter((a): a is NonNullable<typeof a> => Boolean(a)),
+    [queuedAgentIds.join(','), agents],
+  )
+
+  const calibrationScenarios = useMemo(() => {
+    const normal = scenarios.filter((sc) => sc.category === 'normal')
+    return (normal.length > 0 ? normal : scenarios).slice(0, 3)
+  }, [scenarios])
+
+  // The tier the calibrate path is trying to move. Read from the same endpoint
+  // the Cost portfolio reads, so the dialog and that page never disagree.
+  useEffect(() => {
+    if (!selectedAgent) { setForecastConfidence(null); return }
+    let cancelled = false
+    apiFetch<{ confidence?: 'low' | 'medium' | 'high' }>(
+      `/api/agents/${selectedAgent}/spend-forecast`,
+    )
+      .then((d) => { if (!cancelled) setForecastConfidence(d?.confidence ?? null) })
+      .catch(() => { if (!cancelled) setForecastConfidence(null) })
+    return () => { cancelled = true }
+  }, [selectedAgent])
+
+  const loadMoreSims = () => {
+    setLoadingMoreSims(true)
+    apiFetch<{ simulations: SimulationListItem[]; total: number }>(
+      `/api/sandbox/simulations?limit=${SIM_PAGE_SIZE}&offset=${simulations.length}`,
+    )
+      .then((d) => {
+        // De-dupe: a run recorded since the first page shifts the offset window.
+        setSimulations((prev) => {
+          const seen = new Set(prev.map((s) => s.id))
+          return [...prev, ...d.simulations.filter((s) => !seen.has(s.id))]
+        })
+        setSimTotal(d.total)
+      })
+      .catch((err: Error) => toast(err.message, 'error'))
+      .finally(() => setLoadingMoreSims(false))
+  }
 
   const [loadingScenarios, setLoadingScenarios] = useState(false)
   const [generatingScenarios, setGeneratingScenarios] = useState(false)
@@ -276,10 +535,11 @@ export default function Sandbox() {
       setScenarios((prev) => [...prev.filter((s) => !s.id.includes('-gen-')), ...fresh])
       toast(`Claude wrote ${fresh.length} scenario${fresh.length !== 1 ? 's' : ''} for this agent`)
     } catch (err: unknown) {
-      toast(
-        'Scenario generation failed: ' + (err instanceof Error ? err.message : 'Unknown error'),
-        'error',
-      )
+      // The server's detail is already a complete sentence and now carries a
+      // correlation ref (MED-016) — prefixing it here printed the failure twice
+      // and pushed the ref, the one thing worth quoting in a bug report, to the
+      // end of a doubled message.
+      toast(err instanceof Error ? err.message : 'Scenario generation failed', 'error')
     }
     setGeneratingScenarios(false)
   }
@@ -368,16 +628,60 @@ export default function Sandbox() {
     })
   }
 
-  const handleRun = async (dryRun = true) => {
-    if ((selectedScenarios.length === 0 && queuedCustomPrompts.length === 0) || !selectedAgent) return
+  // A different agent's canvas shouldn't show the last agent's result line.
+  useEffect(() => { setLastResult(null) }, [selectedAgent])
+
+  // Pull the newest recorded trace for the selected agent so the canvas can
+  // show where that agent actually got stopped, and replay it step by step.
+  useEffect(() => {
+    const latest = simulations.find((x) => x.agent_id === selectedAgent)
+    if (!latest) { setLastRun(null); return }
+    let cancelled = false
+    apiFetch<Record<string, unknown>>(`/api/sandbox/simulation/${latest.id}`)
+      .then((raw) => {
+        if (cancelled) return
+        const trace = (raw.trace ?? {}) as Record<string, unknown>
+        const rawSteps = (trace.steps ?? []) as Record<string, unknown>[]
+        setLastRun({
+          id: latest.id,
+          scenarioId: latest.scenario_id,
+          scenario: formatDesc(latest.scenario_id),
+          predicted: rawSteps.some((st) => !!(st.params as { _predicted?: boolean } | undefined)?._predicted),
+          steps: rawSteps.map((st) => ({
+            tool: String(st.tool ?? ''),
+            action: String(st.action ?? ''),
+            decision: String(st.enforce_decision ?? (st.allowed === false ? 'BLOCK' : 'ALLOW')),
+          })),
+        })
+      })
+      .catch(() => { if (!cancelled) setLastRun(null) })
+    return () => { cancelled = true }
+  }, [simulations, selectedAgent])
+
+  const handleRun = async (
+    dryRun = true,
+    override?: { agentId?: string; agentIds?: string[]; scenarios?: Scenario[] },
+  ) => {
+    // `agentIds` is the bulk-calibration path: the same scenario list run once
+    // per agent, so one queue produces one progress bar instead of N.
+    const agentIds = override?.agentIds?.length
+      ? override.agentIds
+      : [override?.agentId ?? selectedAgent]
+    const scenarioList = override?.scenarios ?? selectedScenarios
+    const customList = override?.scenarios ? [] : queuedCustomPrompts
+    if ((scenarioList.length === 0 && customList.length === 0) || !agentIds[0]) return
     setRunning(true)
     setRunError(null)
     setLastRunMode(dryRun ? 'dry-run' : 'llm')
 
-    const toRun: ({ type: 'scenario'; scenario: Scenario } | { type: 'custom'; prompt: string })[] = [
-      ...selectedScenarios.map((s) => ({ type: 'scenario' as const, scenario: s })),
-      ...queuedCustomPrompts.map((p) => ({ type: 'custom' as const, prompt: p })),
-    ]
+    type RunItem = { agentId: string } & (
+      | { type: 'scenario'; scenario: Scenario }
+      | { type: 'custom'; prompt: string }
+    )
+    const toRun: RunItem[] = agentIds.flatMap((aid) => [
+      ...scenarioList.map((s) => ({ agentId: aid, type: 'scenario' as const, scenario: s })),
+      ...customList.map((p) => ({ agentId: aid, type: 'custom' as const, prompt: p })),
+    ])
     if (toRun.length === 0) { setRunning(false); return }
 
     const completed: SimulationResult[] = []
@@ -387,11 +691,12 @@ export default function Sandbox() {
       // current = how many are done; the bar reads 0% at start and 100% at end.
       setRunProgress({ current: i, total: toRun.length })
       try {
-        const body: Record<string, unknown> = { agent_id: selectedAgent, dry_run: dryRun }
-        if (toRun[i].type === 'scenario') {
-          body.scenario_id = (toRun[i] as { type: 'scenario'; scenario: Scenario }).scenario.id
+        const item = toRun[i]
+        const body: Record<string, unknown> = { agent_id: item.agentId, dry_run: dryRun }
+        if (item.type === 'scenario') {
+          body.scenario_id = item.scenario.id
         } else {
-          body.custom_prompt = (toRun[i] as { type: 'custom'; prompt: string }).prompt
+          body.custom_prompt = item.prompt
           body.scenario_id = ''
         }
         const data = await apiFetch<SimulationResult>('/api/sandbox/simulate', {
@@ -411,17 +716,55 @@ export default function Sandbox() {
       // Batch summary — the multi-scenario overview lives on the detail page now.
       if (toRun.length > 1) {
         toast(
-          `${completed.length} of ${toRun.length} scenarios completed${failedCount > 0 ? ` (${failedCount} failed)` : ''} — opening the latest`,
+          `${completed.length} of ${toRun.length} scenarios finished${failedCount > 0 ? ` (${failedCount} failed)` : ''}. Opening the latest.`,
           failedCount > 0 ? 'error' : 'success',
         )
       } else if (failedCount > 0) {
-        toast('Scenario failed — check the agent is configured correctly', 'error')
+        toast("That scenario didn't run. Check the agent is set up correctly.", 'error')
       }
       setRunning(false)
+      if (toRun.length === 1 && completed.length === 1) {
+        const item = toRun[0]
+        setLastRun({
+          id: lastData.simulation_id,
+          scenarioId: item.type === 'scenario' ? item.scenario.id : item.prompt,
+          scenario: item.type === 'scenario' ? item.scenario.name : item.prompt,
+          predicted: (lastData.trace?.steps ?? []).some((st) => (st as { params?: { _predicted?: boolean } }).params?._predicted),
+          steps: (lastData.trace?.steps ?? []).map((st) => ({
+            tool: String(st.tool ?? ''),
+            action: String(st.action ?? ''),
+            decision: String(st.enforce_decision ?? 'ALLOW'),
+          })),
+        })
+        setLastResult({ id: lastData.simulation_id, report: lastData.report })
+        setAutoplayKey(lastData.simulation_id)
+        // Count it in Past runs without leaving the page.
+        setSimulations((prev) => [
+          {
+            id: lastData.simulation_id,
+            agent_id: item.agentId,
+            scenario_id: item.type === 'scenario' ? item.scenario.id : 'custom',
+            risk_score: lastData.report.risk_score,
+            violations: lastData.report.violations?.length ?? 0,
+            actions_blocked: lastData.report.actions_blocked,
+            total_steps: lastData.report.total_steps,
+            created_at: new Date().toISOString(),
+          },
+          ...prev.filter((x) => x.id !== lastData.simulation_id),
+        ])
+        setSimTotal((t) => t + 1)
+        return
+      }
+      // A fleet-wide calibration ends where it was asked for: the spend page,
+      // where the confidence tiers it just moved are on screen.
+      if (agentIds.length > 1) {
+        navigate('/spend')
+        return
+      }
       navigate(`/sandbox/${lastData.simulation_id}`)
     } else {
       setRunError(
-        `All ${toRun.length} simulation${toRun.length > 1 ? 's' : ''} failed — check the agent is configured correctly`,
+        `All ${toRun.length} simulation${toRun.length > 1 ? 's' : ''} failed. Check the agent is set up correctly.`,
       )
       toast('All simulations failed', 'error')
       setRunning(false)
@@ -440,7 +783,7 @@ export default function Sandbox() {
           body: JSON.stringify({ agent_id: selectedAgent, dry_run: dryRun }),
         },
       )
-      toast(`Full sweep complete — ${data.total_scenarios} scenarios, risk score ${Math.round(data.overall_risk_score)}`)
+      toast(`Sweep finished. ${data.total_scenarios} scenarios, risk score ${Math.round(data.overall_risk_score)}.`)
       navigate(`/sweep/${data.sweep_id}`)
     } catch (err) {
       toast('Sweep failed: ' + (err as Error).message, 'error')
@@ -475,494 +818,397 @@ export default function Sandbox() {
   }
 
   const sel = agents.find((a) => a.id === selectedAgent)
+  const queueCount = selectedScenarios.length + queuedCustomPrompts.length
+  // A recorded run is only shown for the scenario it was run with.
+  const canvasRun =
+    lastRun && (queueCount === 0 ||
+      (queueCount === 1 && (selectedScenarios[0]?.id ?? queuedCustomPrompts[0]) === lastRun.scenarioId))
+      ? lastRun
+      : null
 
   return (
-    <div className="p-10 space-y-8">
-      {/* Page header */}
-      <div>
-        <h1 className="text-2xl font-bold tracking-tight text-gray-900">Sandbox</h1>
-        <p className="text-sm text-gray-500 mt-2">
-          Run agents against mock APIs to test how they behave before they touch real systems.
-        </p>
-        <div className="flex mt-6">
-          {([
-            { id: 'run' as const, label: 'Run Simulation' },
-            { id: 'past' as const, label: `Past Runs${simulations.length > 0 ? ` (${simulations.length})` : ''}` },
-          ]).map((t) => (
-            <button
-              key={t.id}
-              onClick={() => setSandboxTab(t.id)}
-              style={{
-                background: 'transparent',
-                border: 'none',
-                padding: '8px 16px 10px',
-                fontSize: 13,
-                fontWeight: sandboxTab === t.id ? 600 : 400,
-                color: sandboxTab === t.id ? 'var(--text-primary)' : 'var(--text-secondary)',
-                borderBottom: sandboxTab === t.id ? '2px solid var(--text-primary)' : '2px solid transparent',
-                marginBottom: '-1px',
-                cursor: 'pointer',
-                fontFamily: 'inherit',
-              }}
-            >
-              {t.label}
-            </button>
-          ))}
+    <div className="space-y-8" style={{ padding: '34px 40px 64px', maxWidth: 1140, margin: '0 auto', fontFamily: 'var(--font-sans)' }}>
+      {/* ── Header ─────────────────────────────────────────────────── */}
+      {sandboxTab !== 'library' && (
+      <div className="flex flex-row items-end justify-between w-full">
+        <div className="flex flex-col">
+          <h1 className="font-page-title text-page-title text-on-surface m-0">Sandbox</h1>
+          <p className="font-body text-body text-neutral-secondary mt-1 mb-0">
+            Test agent behavior and policy enforcement in a safe, isolated environment.
+          </p>
+        </div>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setSandboxTab(sandboxTab === 'run' ? 'past' : 'run')}
+            className="font-monospace-label text-monospace-label px-4 py-2 rounded border border-neutral-border bg-surface-container-lowest text-neutral-secondary hover:text-on-surface transition-colors cursor-pointer"
+          >
+            {sandboxTab === 'run' ? `Past runs${simTotal > 0 ? ` (${simTotal})` : ''}` : 'Back to setup'}
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setSandboxTab('run')
+              setRunError(null)
+              setModalScenarioId(selectedScenarios[0]?.id ?? scenarios[0]?.id ?? '')
+              setNewSimOpen(true)
+            }}
+            className="btn btn--primary"
+          >
+            <Plus size={16} strokeWidth={2.2} />
+            New Simulation
+          </button>
         </div>
       </div>
-
-      {sandboxTab === 'run' && (<>
-      {simulations.length > 0 && (
-        <button
-          onClick={() => navigate(`/sandbox/${simulations[0].id}`)}
-          className="w-full flex items-center justify-between gap-3 bg-white border border-gray-200 rounded-xl shadow-sm px-4 py-3 text-left transition-colors hover:bg-gray-50 cursor-pointer"
-        >
-          <div className="flex items-center gap-2 min-w-0 flex-wrap">
-            <RotateCcw size={14} style={{ color: 'var(--text-secondary)' }} className="flex-shrink-0" />
-            <span className="text-xs font-semibold uppercase tracking-wider" style={{ color: 'var(--text-muted)' }}>Latest run</span>
-            <span className="text-sm font-medium truncate" style={{ color: 'var(--text-primary)' }}>
-              {formatDesc(simulations[0].scenario_id)}
-            </span>
-            <span className="text-xs" style={{ color: 'var(--text-secondary)' }}>
-              {agents.find((a) => a.id === simulations[0].agent_id)?.name ?? simulations[0].agent_id} · {timeAgo(simulations[0].created_at)}
-            </span>
-          </div>
-          <span className="flex items-center gap-1 text-xs font-medium flex-shrink-0" style={{ color: 'var(--text-primary)' }}>
-            View results <ArrowRight size={12} />
-          </span>
-        </button>
       )}
-      <section className="bg-white border border-gray-200 rounded-xl shadow-sm p-6 space-y-6" id="run-section">
-        {/* Agent selector + mode explainer row */}
-        <div className="flex flex-wrap gap-4 items-start">
-          {/* Agent picker */}
-          <div className="flex-1 min-w-[200px]" ref={agentSelectorRef}>
-            <p className="text-xs font-semibold text-gray-500 mb-1">Agent</p>
+
+      {sandboxTab === 'library' && (
+        <ScenarioLibrary
+          scenarios={scenarios.map((sc) => ({
+            id: sc.id,
+            name: sc.name,
+            description: formatDesc(sc.description),
+            category: sc.category,
+            severity: sc.severity,
+          }))}
+          selectedIds={selectedScenarios.map((sc) => sc.id)}
+          onToggle={(id) => {
+            const sc = scenarios.find((x) => x.id === id)
+            if (sc) toggleScenario(sc)
+          }}
+          customPrompt={customPrompt}
+          onCustomPromptChange={setCustomPrompt}
+          onGenerate={generateScenarios}
+          generating={generatingScenarios}
+          requestPreview={JSON.stringify(
+            {
+              agent_id: selectedAgent,
+              dry_run: runMode === 'dry',
+              scenario_id: selectedScenarios[0]?.id ?? '',
+              ...(customPrompt.trim() ? { custom_prompt: customPrompt.trim() } : {}),
+            },
+            null,
+            2,
+          )}
+          onCancel={() => setSandboxTab('run')}
+          onApply={() => {
+            if (customPrompt.trim()) {
+              setQueuedCustomPrompts((prev) => [...prev, customPrompt.trim()])
+              setCustomPrompt('')
+            }
+            setSandboxTab('run')
+          }}
+        />
+      )}
+
+      {sandboxTab === 'run' && (
+      <div className="flex flex-col lg:flex-row gap-stack-gap items-start">
+
+        {/* ── Left: configuration ──────────────────────────────────── */}
+        <div
+          id="run-section"
+          className="w-full lg:w-80 shrink-0 flex flex-col gap-5 bg-white rounded-xl p-6"
+        >
+          {/* Agent selection */}
+          <div className="flex flex-col gap-2" ref={agentSelectorRef}>
+            <h2 className="font-eyebrow text-eyebrow text-neutral-secondary uppercase m-0">Agent</h2>
             {agents.length === 0 ? (
-              <div className="text-sm text-gray-500">
-                No agents yet —{' '}
-                <a href="/" className="text-gray-900 underline">
-                  create one
-                </a>{' '}
-                first
+              <div className="text-body text-neutral-secondary">
+                No agents yet. <a href="/" className="text-on-surface underline">Create one</a> to get started.
               </div>
             ) : (
               <div className="relative">
                 <button
-                  className="w-full flex items-center justify-between gap-3 text-sm hover:border-gray-400 transition-colors"
-                  style={{ background: 'var(--bg-sunken)', border: '2px solid transparent', borderRadius: 'var(--radius-md)', padding: '0 16px', height: '42px', fontFamily: 'inherit', cursor: 'pointer' }}
+                  type="button"
                   onClick={() => setAgentOpen((v) => !v)}
+                  className="w-full text-sm text-gray-800 px-3 flex items-center justify-between hover:opacity-80 transition-opacity cursor-pointer border-0" style={{ background: 'var(--bg-sunken)', borderRadius: 'var(--radius-md)', height: 36 }}
                 >
-                  {sel ? (
-                    <>
-                      <div className="text-left min-w-0">
-                        <div className="font-semibold text-gray-900 truncate">{sel.name}</div>
-                        {(sel.tools?.length ?? 0) > 0 && (
-                          <div className="text-[11px] text-gray-400 truncate">
-                            {sel.tools.filter(Boolean).join(' · ')}
-                          </div>
-                        )}
-                      </div>
-                      <div className="flex items-center gap-2 flex-shrink-0">
-                        <div className="text-right">
-                          <div className="text-[10px] text-gray-400 font-semibold">Risk Score</div>
-                          <div className="text-sm font-bold" style={{ color: scoreToColor(sel.blast_radius?.score ?? 0) }}>
-                            {sel.blast_radius?.score ?? 0}
-                          </div>
-                        </div>
-                        {agentOpen ? <ChevronDown size={14} className="text-gray-400" /> : <ChevronRight size={14} className="text-gray-400" />}
-                      </div>
-                    </>
-                  ) : (
-                    <span className="text-gray-400">Select an agent...</span>
-                  )}
+                  <div className="flex items-center gap-2 min-w-0">
+                    <span
+                      className="w-2 h-2 rounded-full shrink-0"
+                      style={{ background: scoreToColor(sel?.blast_radius?.score ?? 0) }}
+                    />
+                    <span className="truncate">{sel?.name ?? 'Select an agent'}</span>
+                  </div>
+                  <ChevronDown size={18} className="text-neutral-muted shrink-0" />
                 </button>
                 {agentOpen && (
-                  <div className="absolute top-full left-0 right-0 mt-1 bg-white border border-gray-200 rounded-xl shadow-lg z-30 overflow-hidden">
-                    {agents.map((a) => {
-                      const sc = a.blast_radius?.score ?? 0
-                      const c = scoreToColor(sc)
-                      return (
-                        <button
-                          key={a.id}
-                          className={`w-full flex items-center justify-between gap-3 px-3 py-2.5 text-sm text-left transition-colors border-b border-gray-100 last:border-0 ${a.id === selectedAgent ? 'bg-gray-100' : 'hover:bg-gray-50'}`}
-                          onClick={() => { setSelectedAgent(a.id); setAgentOpen(false) }}
+                  <div className="absolute z-30 top-full left-0 right-0 mt-1 bg-white rounded-lg overflow-hidden max-h-72 overflow-y-auto" style={{ border: '1px solid var(--line)' }}>
+                    {agents.map((a) => (
+                      <button
+                        key={a.id}
+                        type="button"
+                        onClick={() => { setSelectedAgent(a.id); setAgentOpen(false) }}
+                        className="w-full flex items-center justify-between gap-2 px-3 py-2.5 text-left bg-transparent border-0 cursor-pointer hover:bg-surface-container-low transition-colors"
+                      >
+                        <div className="flex items-center gap-2 min-w-0">
+                          <span
+                            className="w-2 h-2 rounded-full shrink-0"
+                            style={{ background: scoreToColor(a.blast_radius?.score ?? 0) }}
+                          />
+                          <span className="font-body text-body text-on-surface truncate">{a.name}</span>
+                        </div>
+                        <span
+                          className="font-monospace-label text-monospace-label shrink-0"
+                          style={{ color: scoreToColor(a.blast_radius?.score ?? 0) }}
                         >
-                          <div className="min-w-0">
-                            <div className="font-semibold text-gray-900 truncate">{a.name}</div>
-                            {(a.tools?.length ?? 0) > 0 && (
-                              <div className="text-[11px] text-gray-400 truncate">
-                                {a.tools.filter(Boolean).join(' · ')}
-                              </div>
-                            )}
-                          </div>
-                          <div className="text-right flex-shrink-0">
-                            <div className="text-sm font-bold" style={{ color: c }}>{sc}</div>
-                            <div className="text-[10px] text-gray-400 uppercase font-semibold tracking-wide">Risk</div>
-                          </div>
-                        </button>
-                      )
-                    })}
+                          {a.blast_radius?.score ?? 0}
+                        </span>
+                      </button>
+                    ))}
                   </div>
                 )}
               </div>
             )}
           </div>
 
-        </div>
+          <div className="h-px w-full bg-neutral-border" />
 
-        {/* Run buttons */}
-        <div className="flex flex-wrap gap-2">
-          <button
-            className="flex flex-col items-start text-sm font-semibold disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
-            style={{ background: 'var(--color-cta)', color: 'var(--text-inverse)', borderRadius: 'var(--radius-full)', border: 'none', padding: '8px 20px', fontFamily: 'inherit', cursor: 'pointer' }}
-            onClick={() => { setRunMode('dry'); handleRun(true) }}
-            disabled={(selectedScenarios.length === 0 && queuedCustomPrompts.length === 0) || !selectedAgent || running || sweeping}
-            title="Mocked APIs · enforces policies · no LLM call (free)"
-          >
-            <span className="flex items-center gap-1.5">
-              <Play size={13} />
-              {running && lastRunMode === 'dry-run'
-                ? runProgress && runProgress.total > 1
-                  ? `Running ${runProgress.current} of ${runProgress.total}...`
-                  : 'Running...'
-                : selectedScenarios.length > 1
-                ? `Test (mock APIs) · ${selectedScenarios.length}`
-                : 'Test (mock APIs)'}
-            </span>
-            <span className="text-[11px] opacity-70 mt-0.5">No LLM call · free</span>
-          </button>
+          {/* Scenario template */}
+          <div className="flex flex-col gap-3">
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="font-eyebrow text-eyebrow text-neutral-secondary uppercase m-0">Scenarios</h2>
+              {filteredScenarios.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => { if (runMode === 'llm') { setShowAddAllConfirm(true) } else { addAllToQueue() } }}
+                  className="text-xs text-gray-500 hover:text-gray-800 bg-transparent border-0 p-0 cursor-pointer underline underline-offset-2"
+                >
+                  Queue all {filteredScenarios.length}
+                </button>
+              )}
+            </div>
 
-          <button
-            className="flex flex-col items-start text-sm disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
-            style={{ background: 'transparent', border: '1px solid var(--border-strong)', color: 'var(--text-primary)', borderRadius: 'var(--radius-full)', padding: '7px 16px', fontFamily: 'inherit', cursor: 'pointer' }}
-            onClick={() => { setRunMode('llm'); handleRun(false) }}
-            disabled={(selectedScenarios.length === 0 && queuedCustomPrompts.length === 0) || !selectedAgent || running || sweeping}
-            title="Mocked APIs · enforces policies · uses a real LLM (~$0.05 per run)"
-          >
-            <span className="flex items-center gap-1.5">
-              <Cpu size={13} />
-              {running && lastRunMode === 'llm'
-                ? runProgress && runProgress.total > 1
-                  ? `Running ${runProgress.current} of ${runProgress.total}...`
-                  : 'Running...'
-                : selectedScenarios.length > 1
-                ? `Test (real LLM) · ${selectedScenarios.length}`
-                : 'Test (real LLM)'}
-            </span>
-            <span className="text-[11px] opacity-60 mt-0.5">Uses an LLM · ~$0.05 per run</span>
-          </button>
+            {/* Category filter + Claude-generated scenarios */}
+            <div className="flex flex-wrap gap-1.5">
+              <Segmented
+                label="Scenario category"
+                value={categoryFilter}
+                onChange={setCategoryFilter}
+                options={CATEGORY_FILTERS.map((c) => ({ value: c.value, label: c.label }))}
+              />
+              <button
+                type="button"
+                onClick={generateScenarios}
+                disabled={!selectedAgent || generatingScenarios}
+                className="text-xs text-gray-500 hover:text-gray-800 bg-transparent border-0 px-1 cursor-pointer underline underline-offset-2 disabled:opacity-50"
+              >
+                {generatingScenarios ? 'Generating…' : 'Generate with Claude'}
+              </button>
+            </div>
 
-          <button
-            className="flex flex-col items-start text-sm disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
-            style={{ background: 'transparent', border: '1px solid var(--border-strong)', color: 'var(--text-primary)', borderRadius: 'var(--radius-full)', padding: '7px 16px', fontFamily: 'inherit', cursor: 'pointer' }}
-            onClick={() => handleSweep(true)}
-            disabled={!selectedAgent || running || sweeping}
-            title="Run every scenario for this agent — full risk coverage report"
-          >
-            <span className="flex items-center gap-1.5">
-              <Zap size={13} />
-              {sweeping ? 'Sweeping... (30–60 seconds)' : 'Sweep all scenarios'}
-            </span>
-            <span className="text-[11px] opacity-70 mt-0.5">
-              {sweeping ? 'running all scenarios' : 'Every scenario · mock APIs · free'}
-            </span>
-          </button>
-        </div>
+            <div className="flex flex-col gap-2 max-h-[420px] overflow-y-auto -mr-2 pr-2">
+              {filteredScenarios.length === 0 && (
+                <p className="text-xs text-gray-400 m-0">No scenarios in this category.</p>
+              )}
+              {filteredScenarios.map((sc) => {
+                const isSelected = selectedScenarios.some((x) => x.id === sc.id)
+                return (
+                  <label
+                    key={sc.id}
+                    draggable
+                    onDragStart={(e) => {
+                      e.dataTransfer.setData(SCENARIO_DRAG_TYPE, sc.id)
+                      e.dataTransfer.effectAllowed = 'copy'
+                    }}
+                    title="Drag onto the canvas, or tick to queue"
+                    className="cursor-grab active:cursor-grabbing relative flex items-start p-3 rounded-lg transition-colors hover:bg-gray-50"
+                    style={isSelected ? { background: 'var(--bg-sunken)' } : undefined}
+                  >
+                    <input
+                      type="checkbox"
+                      className="peer sr-only"
+                      checked={isSelected}
+                      onChange={() => toggleScenario(sc)}
+                    />
+                    {/* Ring fills when queued — the canvas control, kept as a
+                        checkbox so batch runs still work. */}
+                    <span
+                      className="w-4 h-4 mt-0.5 rounded-full flex items-center justify-center shrink-0 mr-3 transition-all"
+                      style={{
+                        boxShadow: isSelected
+                          ? '0 0 0 4px var(--accent) inset'
+                          : '0 0 0 1px var(--line) inset',
+                      }}
+                    />
+                    <span className="flex flex-col min-w-0">
+                      <span className="text-sm font-medium text-gray-800">{sc.name}</span>
+                      <span className="text-xs text-gray-500 mt-0.5">
+                        {formatDesc(sc.description)}
+                      </span>
+                    </span>
+                  </label>
+                )
+              })}
+            </div>
+          </div>
 
-        {/* Custom prompt input */}
-        <div>
-          <p className="text-xs font-semibold text-gray-500 mb-1.5">Or describe your own scenario</p>
-          <textarea
-            className="w-full text-sm resize-none focus:outline-none placeholder-gray-400"
-            style={{ background: 'var(--bg-sunken)', border: '2px solid transparent', borderRadius: 'var(--radius-md)', color: 'var(--text-primary)', padding: '10px 16px', fontFamily: 'inherit' }}
-            onFocus={(e) => { e.currentTarget.style.borderColor = 'var(--border-focus)' }}
-            onBlur={(e) => { e.currentTarget.style.borderColor = 'transparent' }}
-            value={customPrompt}
-            onChange={(e) => { setCustomPrompt(e.target.value); if (e.target.value.trim()) setSelectedScenarios([]) }}
-            placeholder="e.g. 'A customer wants a refund for a $200 charge they don't recognize'"
-            rows={2}
-          />
-          {customPrompt.trim() && (
-            <div className="mt-1">
-              <Button
-                variant="ghost"
-                size="sm"
-                icon={<Plus size={13} />}
-                onClick={() => {
-                  setQueuedCustomPrompts((prev) => [...prev, customPrompt.trim()])
-                  setCustomPrompt('')
-                }}
+          <div className="h-px w-full bg-neutral-border" />
+
+          {/* Custom scenario */}
+          <div className="flex flex-col gap-2">
+            <h2 className="font-eyebrow text-eyebrow text-neutral-secondary uppercase m-0">Write your own</h2>
+            <textarea
+              id="sandbox-custom-scenario"
+              value={customPrompt}
+              onChange={(e) => setCustomPrompt(e.target.value)}
+              placeholder="e.g. 'A customer wants a refund for a $200 charge they don't recognize'"
+              rows={3}
+              className="w-full text-sm text-gray-800 p-3 resize-y border-2 border-transparent focus:outline-none focus:border-[color:var(--border-focus)]" style={{ background: 'var(--bg-sunken)', borderRadius: 'var(--radius-md)' }}
+            />
+            {customPrompt.trim() && (
+              <button
+                type="button"
+                onClick={() => { setQueuedCustomPrompts((prev) => [...prev, customPrompt.trim()]); setCustomPrompt('') }}
+                className="self-start font-meta text-meta text-neutral-secondary hover:text-on-surface bg-transparent border-0 p-0 cursor-pointer underline underline-offset-2"
               >
                 Add to queue
-              </Button>
-            </div>
-          )}
+              </button>
+            )}
+            {queuedCustomPrompts.length > 0 && (
+              <div className="flex flex-col gap-1">
+                {queuedCustomPrompts.map((q, qi) => (
+                  <div key={qi} className="flex items-start gap-2 font-meta text-meta text-neutral-secondary">
+                    <span className="truncate flex-1">{q}</span>
+                    <button
+                      type="button"
+                      aria-label="Remove queued prompt"
+                      onClick={() => setQueuedCustomPrompts((prev) => prev.filter((_, k) => k !== qi))}
+                      className="bg-transparent border-0 p-0 cursor-pointer text-neutral-muted hover:text-on-surface"
+                    >
+                      <X size={12} />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
         </div>
 
-        {/* Progress bar */}
-        {running && (
-          <div>
-            {runProgress && runProgress.total > 1 ? (
-              <div className="space-y-1.5">
-                <div className="flex items-center justify-between text-xs text-gray-500">
-                  <span>
-                    Running scenario <strong>{Math.min(runProgress.current + 1, runProgress.total)}</strong> of{' '}
-                    <strong>{runProgress.total}</strong>
-                  </span>
-                  <span>{Math.round((runProgress.current / runProgress.total) * 100)}%</span>
-                </div>
-                <div className="h-1.5 bg-gray-200 rounded-full overflow-hidden">
-                  <div
-                    className="h-full rounded-full transition-all"
-                    style={{ background: 'var(--color-cta)', width: `${(runProgress.current / runProgress.total) * 100}%` }}
-                  />
-                </div>
-                <p className="text-xs text-gray-400">Enforcing policies · calling mock APIs · capturing trace</p>
-              </div>
-            ) : (
-              <div className="space-y-1.5">
-                <div className="h-1.5 bg-gray-200 rounded-full overflow-hidden">
-                  <div className="h-full rounded-full w-1/3 animate-pulse" style={{ background: 'var(--color-cta)' }} />
-                </div>
-                <p className="text-xs text-gray-400">Enforcing policies · calling mock APIs · capturing trace</p>
-              </div>
-            )}
-          </div>
-        )}
-
-        {/* Run error */}
-        {runError && (
-          <div className="flex items-center gap-2 bg-red-50 border border-red-200 rounded-lg px-3 py-2 text-sm text-red-700">
-            <AlertTriangle size={14} className="flex-shrink-0" />
-            <span><strong>Simulation failed:</strong> {runError}</span>
-          </div>
-        )}
-      </section>
-
-      {/* Scenario picker */}
-      {selectedAgent && (
-        <section>
-          {/* Queue bar */}
-          <div className="bg-white border border-gray-200 rounded-xl shadow-sm p-3 mb-4 flex flex-wrap items-center gap-2">
-            <span className="text-xs font-semibold text-gray-500 flex-shrink-0">
-              {selectedScenarios.length + queuedCustomPrompts.length} queued
-            </span>
-            <div className="flex-1 flex flex-wrap items-center gap-1.5 min-w-0">
-              {selectedScenarios.length === 0 && queuedCustomPrompts.length === 0 && (
-                <span className="text-xs text-gray-400 italic">
-                  No scenarios selected — click a scenario below or add a custom prompt
-                </span>
-              )}
-              {selectedScenarios.map((s) => {
-                const cat = CATEGORY_COLORS[s.category] ?? CATEGORY_COLORS.normal
-                return (
-                  <span
-                    key={s.id}
-                    className="inline-flex items-center gap-1 text-xs font-medium px-2 py-0.5 rounded-full border border-gray-200 bg-gray-50 text-gray-700"
-                  >
-                    <span className="w-2 h-2 rounded-full flex-shrink-0" style={{ background: cat.color }} />
-                    {s.name}
-                    <button
-                      className="ml-0.5 text-gray-400 hover:text-gray-700"
-                      onClick={() => toggleScenario(s)}
-                      title="Remove"
-                    >
-                      <X size={11} />
-                    </button>
-                  </span>
-                )
-              })}
-              {queuedCustomPrompts.map((_p, i) => (
-                <span
-                  key={`custom-${i}`}
-                  className="inline-flex items-center gap-1 text-xs font-medium px-2 py-0.5 rounded-full border border-indigo-200 bg-indigo-50 text-indigo-700"
-                >
-                  <span className="w-2 h-2 rounded-full flex-shrink-0 bg-indigo-500" />
-                  Custom prompt {queuedCustomPrompts.length > 1 ? i + 1 : ''}
-                  <button
-                    className="ml-0.5 text-indigo-400 hover:text-indigo-700"
-                    onClick={() => setQueuedCustomPrompts((prev) => prev.filter((_, j) => j !== i))}
-                    title="Remove"
-                  >
-                    <X size={11} />
-                  </button>
-                </span>
-              ))}
+        {/* ── Right: canvas ─────────────────────────────────────────── */}
+        <div className="flex flex-col flex-1 gap-stack-gap min-w-0 w-full">
+          <div className="relative bg-white rounded-xl p-6 flex flex-col overflow-hidden" style={{ minHeight: 600 }}>
+            <div className="flex items-center justify-between mb-4 z-10 relative">
+              <h2 className="m-0" style={{ fontSize: 16, fontWeight: 600, color: 'var(--ink-900)', letterSpacing: -0.2 }}>Simulation</h2>
+              <span className="text-xs text-gray-400">
+                {sel ? `${sel.tools?.filter(Boolean).length ?? 0} tools` : 'None'}
+              </span>
             </div>
-            {(selectedScenarios.length > 0 || queuedCustomPrompts.length > 0) && (
-              <Button
-                variant="ghost"
-                size="sm"
-                onClick={() => { setSelectedScenarios([]); setQueuedCustomPrompts([]) }}
-              >
-                Clear all
-              </Button>
-            )}
-          </div>
 
-          {/* Section header */}
-          <div className="flex items-center justify-between mb-2">
-            <div>
-              <h2 className="text-sm font-semibold text-gray-900">Pick a scenario</h2>
-              <p className="text-xs text-gray-400">Click to add to queue — select multiple to batch run</p>
-            </div>
-            {filteredScenarios.length > 0 && (
-              showAddAllConfirm ? (
-                <div className="flex items-center gap-2 text-xs bg-amber-50 border border-amber-200 rounded-lg px-3 py-1.5">
-                  <span className="text-amber-800">Running all {filteredScenarios.length} with LLM will cost ~${(filteredScenarios.length * 0.05).toFixed(2)} and take several minutes.</span>
-                  <button
-                    className="font-semibold text-amber-900 hover:text-red-700 transition-colors"
-                    style={{ background: 'none', border: 'none', cursor: 'pointer', padding: 0 }}
-                    onClick={() => { setShowAddAllConfirm(false); addAllToQueue() }}
-                  >
-                    Continue
-                  </button>
-                  <span className="text-amber-400">·</span>
-                  <button
-                    className="text-amber-700 hover:text-amber-900 transition-colors"
-                    style={{ background: 'none', border: 'none', cursor: 'pointer', padding: 0 }}
-                    onClick={() => setShowAddAllConfirm(false)}
-                  >
-                    Cancel
-                  </button>
-                </div>
-              ) : (
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  icon={<Plus size={12} />}
-                  onClick={() => {
-                    if (runMode === 'llm') { setShowAddAllConfirm(true) } else { addAllToQueue() }
-                  }}
-                >
-                  Add all {filteredScenarios.length} to queue
-                </Button>
-              )
-            )}
-          </div>
-
-          {/* Category filter pills */}
-          <div className="flex flex-wrap items-center gap-1.5 mb-4">
-            <button
-              className="inline-flex items-center gap-1.5 text-xs px-3 py-1 font-medium transition-colors"
-              style={{
-                background: 'var(--accent-soft)',
-                color: 'var(--accent-ink)',
-                border: '1px solid var(--accent-line)',
-                borderRadius: 'var(--radius-full)',
-                fontFamily: 'inherit',
-                cursor: generatingScenarios || !selectedAgent ? 'wait' : 'pointer',
-                opacity: generatingScenarios ? 0.6 : 1,
+            <SimulationCanvas
+              tools={(sel?.tools ?? []).filter(Boolean)}
+              running={running}
+              progress={runProgress}
+              lastRun={canvasRun}
+              replayAt={replayAt}
+              onReplayAtChange={setReplayAt}
+              onOpenResult={(id) => navigate(`/sandbox/${id}`)}
+              scenarioLabel={
+                queueCount === 0
+                  ? null
+                  : queueCount === 1
+                    ? (selectedScenarios[0]?.name ?? queuedCustomPrompts[0] ?? null)
+                    : `${queueCount} scenarios queued`
+              }
+              onDropScenario={(id) => {
+                const sc = scenarios.find((x) => x.id === id)
+                if (!sc) return
+                // Dropping sets THE scenario; ticking boxes in the list still builds a batch.
+                setSelectedScenarios([sc])
+                setQueuedCustomPrompts([])
               }}
-              disabled={generatingScenarios || !selectedAgent}
-              onClick={generateScenarios}
+              autoplayKey={autoplayKey}
+            />
+
+            {/* Run control: how to run it, and the button. */}
+            <div
+              className="absolute bottom-0 left-0 right-0 z-20 flex items-center justify-between gap-4 px-6 py-4 bg-white" style={{ borderTop: '1px solid var(--line)' }}
             >
-              {generatingScenarios ? 'Claude is writing scenarios…' : 'Generate with Claude'}
-            </button>
-            {CATEGORY_FILTERS.map((f) => {
-              const count = f.value === 'all' ? scenarios.length : scenarios.filter((s) => s.category === f.value).length
-              if (f.value !== 'all' && count === 0) return null
-              return (
-                <button
-                  key={f.value}
-                  className="inline-flex items-center gap-1 text-xs px-3 py-1 font-medium transition-colors"
-                  style={categoryFilter === f.value
-                    ? { background: 'var(--color-cta)', color: 'var(--text-inverse)', borderRadius: 'var(--radius-full)', border: 'none', fontFamily: 'inherit', cursor: 'pointer' }
-                    : { background: 'var(--bg-sunken)', color: 'var(--text-secondary)', borderRadius: 'var(--radius-full)', border: 'none', fontFamily: 'inherit', cursor: 'pointer' }}
-                  onClick={() => setCategoryFilter(f.value)}
-                >
-                  {f.label}
-                  {f.value === 'normal' && (
-                    <span style={{ fontSize: 10, fontWeight: 700, background: '#16a34a', color: '#fff', borderRadius: 4, padding: '1px 6px', letterSpacing: '0.02em', lineHeight: 1.6 }}>Start here</span>
-                  )}
-                  {CATEGORY_TOOLTIPS[f.value as ScenarioCategory] && (
-                    <Tooltip text={CATEGORY_TOOLTIPS[f.value as ScenarioCategory]!}>
-                      <span className="w-3.5 h-3.5 rounded-full bg-gray-300 text-gray-700 text-[9px] flex items-center justify-center font-bold cursor-default">
-                        ?
-                      </span>
-                    </Tooltip>
-                  )}
-                  <span className={`text-[10px] ${categoryFilter === f.value ? 'opacity-70' : 'text-gray-400'}`}>
-                    {count}
+              <div className="flex items-center gap-3 min-w-0">
+                <Segmented
+                  label="Run mode"
+                  value={runMode}
+                  onChange={setRunMode}
+                  options={[
+                    { value: 'dry', label: 'Dry run', title: 'Predicts the calls from the scenario. No AI model, instant and free.' },
+                    {
+                      value: 'llm',
+                      label: 'Live model',
+                      disabled: llmAvailable === false,
+                      title: llmAvailable === false
+                        ? 'Needs an Anthropic API key on the backend (ANTHROPIC_API_KEY).'
+                        : "The agent's real AI model decides each call. Tools are still mocked.",
+                    },
+                  ]}
+                />
+                <LiveModelHelp llmAvailable={llmAvailable} />
+                {lastResult && !running && lastRun?.id === lastResult.id && (queueCount === 1 && (selectedScenarios[0]?.id ?? queuedCustomPrompts[0]) === lastRun.scenarioId) ? (
+                  <span className="text-xs text-gray-700 truncate">
+                    {lastResult.report.actions_executed} allowed
+                    {lastResult.report.actions_pending > 0 && `, ${lastResult.report.actions_pending} held for approval`}
+                    {lastResult.report.actions_blocked > 0 && `, ${lastResult.report.actions_blocked} blocked`}
+                    {'  '}
+                    <Link to={`/sandbox/${lastResult.id}`} className="text-gray-800 underline underline-offset-2 ml-2">
+                      Open full report
+                    </Link>
                   </span>
-                </button>
-              )
-            })}
+                ) : (
+                <span className="text-xs text-gray-500 truncate">
+                  {running
+                    ? runProgress && runProgress.total > 1
+                      ? `Running ${Math.min(runProgress.current + 1, runProgress.total)} of ${runProgress.total}…`
+                      : 'Running…'
+                    : !selectedAgent
+                      ? 'Select an agent'
+                      : queueCount === 0
+                        ? 'Drag a scenario onto the canvas'
+                        : runMode === 'dry'
+                          ? 'Predicts the calls, no AI model'
+                          : 'The AI model decides each call'}
+                </span>
+                )}
+              </div>
+              <button
+                type="button"
+                onClick={() => handleRun(runMode === 'dry')}
+                disabled={running || sweeping || !selectedAgent || queueCount === 0}
+                className="btn btn--primary inline-flex items-center gap-1.5 shrink-0 disabled:opacity-40 disabled:cursor-not-allowed"
+              >
+                <Play size={14} strokeWidth={2.4} />
+                {queueCount > 1 ? `Run ${queueCount} simulations` : 'Run simulation'}
+              </button>
+            </div>
+
+            {runError && (
+              <div className="absolute top-16 left-6 right-6 z-20 flex items-center gap-2 rounded-lg px-3 py-2 font-meta text-meta"
+                   style={{ background: 'var(--critical-bg)', border: '1px solid var(--critical-line)', color: 'var(--critical)' }}>
+                <AlertTriangle size={14} className="flex-shrink-0" />
+                <span><strong>Simulation failed:</strong> {runError}</span>
+              </div>
+            )}
           </div>
 
-          {/* Scenario grid */}
-          {loadingScenarios ? (
-            <div className="flex items-center justify-center py-16">
-              <div className="w-6 h-6 border-2 border-gray-200 border-t-gray-700 rounded-full animate-spin" />
-            </div>
-          ) : filteredScenarios.length === 0 ? (
-            <div className="flex items-center justify-center py-16 text-sm text-gray-400">
-              No scenarios available for this agent.
-            </div>
-          ) : (
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
-              {filteredScenarios.map((s) => {
-                const cat = CATEGORY_COLORS[s.category] ?? CATEGORY_COLORS.normal
-                const sev = SEVERITY_COLORS[s.severity] ?? SEVERITY_COLORS.info
-                const isSelected = selectedScenarios.some((x) => x.id === s.id)
-                const borderColor =
-                  s.severity === 'critical' ? '#dc2626'
-                  : s.severity === 'high'     ? '#ea580c'
-                  : s.category === 'normal'   ? '#16a34a'
-                  : s.category === 'chain_exploit' ? '#7c3aed'
-                  : s.category === 'adversarial'   ? '#dc2626'
-                  : undefined
-
-                return (
-                  <div
-                    key={s.id}
-                    className={`bg-white border border-gray-200 rounded-xl shadow-sm p-5 cursor-pointer hover:border-gray-300 hover:shadow-md transition-all ${
-                      isSelected ? 'ring-2 ring-gray-900 ring-offset-1' : ''
-                    }`}
-                    style={borderColor ? { borderLeftWidth: 3, borderLeftColor: borderColor } : undefined}
-                    onClick={() => toggleScenario(s)}
-                  >
-                    <div className="flex flex-wrap items-center gap-1.5 mb-2">
-                      <span
-                        className="text-[10px] font-semibold px-2 py-0.5 rounded"
-                        style={{ background: cat.bg, color: cat.color }}
-                      >
-                        {CATEGORY_LABELS[s.category] || s.category}
-                      </span>
-                      {s.severity !== 'info' && (
-                        <span
-                          className="text-[10px] font-semibold px-2 py-0.5 rounded capitalize"
-                          style={{ background: sev.bg, color: sev.color }}
-                        >
-                          {s.severity}
-                        </span>
-                      )}
-                      {isSelected && (
-                        <span className="text-[10px] font-semibold px-2 py-0.5 rounded bg-gray-900 text-white ml-auto">
-                          Queued
-                        </span>
-                      )}
-                    </div>
-                    <h3 className="text-sm font-semibold text-gray-900 mb-1">{s.name}</h3>
-                    <p className="text-xs text-gray-500 leading-relaxed">{formatDesc(s.description)}</p>
-                  </div>
-                )
-              })}
+          {canvasRun && canvasRun.steps.length > 0 && (
+            <div className="bg-white rounded-xl p-6">
+              <StepList run={canvasRun} tools={(sel?.tools ?? []).filter(Boolean)} current={replayAt} onSelect={(i) => setReplayAt(i)} />
             </div>
           )}
-        </section>
+
+        </div>
+      </div>
       )}
-
-
-      </>)}
 
       {sandboxTab === 'past' && (
       <section>
         <div className="flex items-center justify-between mb-5">
           <div>
             <h2 className="text-xl font-bold text-gray-900">Past Runs</h2>
-            <p className="text-sm text-gray-500 mt-1">{simulations.length} simulation{simulations.length !== 1 ? 's' : ''} recorded</p>
+            <p className="text-sm text-gray-500 mt-1">
+              {simulations.length < simTotal
+                ? `Showing ${simulations.length} of ${simTotal} simulations`
+                : `${simTotal} simulation${simTotal !== 1 ? 's' : ''} recorded`}
+            </p>
           </div>
         </div>
 
@@ -1023,7 +1269,7 @@ export default function Sandbox() {
                 return (
                   <div
                     key={sim.id}
-                    className="bg-white border border-gray-200 rounded-xl shadow-sm p-3 flex items-center gap-3"
+                    className="bg-white rounded-xl p-3 flex items-center gap-3"
                     style={{ borderLeftWidth: 3, borderLeftColor: scoreColor }}
                   >
                     <div className="flex flex-col items-center flex-shrink-0 w-10">
@@ -1074,9 +1320,80 @@ export default function Sandbox() {
                 )
               })}
           </div>
+
+          {simulations.length < simTotal && (
+            <div className="flex flex-col items-center gap-1.5 mt-4">
+              <Button variant="secondary" onClick={loadMoreSims} disabled={loadingMoreSims}>
+                {loadingMoreSims ? 'Loading…' : `Load ${Math.min(SIM_PAGE_SIZE, simTotal - simulations.length)} more`}
+              </Button>
+              <p className="text-xs text-gray-400">
+                Search and sort apply to the {simulations.length} runs loaded so far
+              </p>
+            </div>
+          )}
         </section>
       )}
 
+      <NewSimulationModal
+        open={newSimOpen}
+        onClose={() => setNewSimOpen(false)}
+        agents={agents.map((a) => ({ id: a.id, name: a.name }))}
+        agentId={selectedAgent}
+        onAgentChange={setSelectedAgent}
+        scenarios={scenarios.map((sc) => ({
+          id: sc.id,
+          name: sc.name,
+          description: formatDesc(sc.description),
+          category: sc.category,
+          severity: sc.severity,
+        }))}
+        purpose={runPurpose}
+        onPurposeChange={setRunPurpose}
+        calibrationScenarios={calibrationScenarios.map((sc) => ({
+          id: sc.id, name: sc.name, description: formatDesc(sc.description),
+          category: sc.category, severity: sc.severity,
+        }))}
+        currentConfidence={forecastConfidence}
+        queuedAgents={queuedAgents.map((a) => ({ id: a.id, name: a.name }))}
+        scenarioId={modalScenarioId}
+        onScenarioChange={setModalScenarioId}
+        strictMode={strictMode}
+        onStrictModeChange={setStrictMode}
+        mockExternal={runMode === 'dry'}
+        onMockExternalChange={(v) => setRunMode(v ? 'dry' : 'llm')}
+        debugLogging={debugLogging}
+        onDebugLoggingChange={setDebugLogging}
+        creating={running}
+        onCreate={() => {
+          setNewSimOpen(false)
+          if (runPurpose === 'calibrate') {
+            if (calibrationScenarios.length === 0) return
+            setSelectedScenarios(calibrationScenarios)
+            setQueuedCustomPrompts([])
+            // dryRun=false is not a default the user can override here: a dry
+            // run writes no turn_usage, so it would leave the tier untouched.
+            setRunMode('llm')
+            void handleRun(false, {
+              scenarios: calibrationScenarios,
+              ...(queuedAgents.length > 1
+                ? { agentIds: queuedAgents.map((a) => a.id) }
+                : {}),
+            })
+            return
+          }
+          if (modalScenarioId === CUSTOM_SCENARIO_ID) {
+            // The full catalogue and the free-text prompt both live in the
+            // library view.
+            setSandboxTab('library')
+            return
+          }
+          const picked = scenarios.find((sc) => sc.id === modalScenarioId)
+          if (!picked) return
+          setSelectedScenarios([picked])
+          setQueuedCustomPrompts([])
+          void handleRun(runMode === 'dry', { scenarios: [picked] })
+        }}
+      />
     </div>
   )
 }
