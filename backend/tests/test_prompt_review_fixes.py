@@ -24,6 +24,10 @@ from prompts import mcp_server, seed, sends, similarity as S, similarity_judge a
 from prompts.danger import score_danger
 from tests.prompt_helpers import signup
 
+# Written for the public library: both companies share outside (see conftest.community_everywhere).
+pytestmark = pytest.mark.usefixtures("community_everywhere")
+
+
 
 def _email(tag: str) -> str:
     return f"{tag}-{uuid.uuid4().hex[:8]}@example.com"

@@ -33,6 +33,7 @@ import {
   Home,
   Layers,
   Plug,
+  Users,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import LogoMark, { ArceoWordmark } from "@/components/shared/LogoMark";
@@ -103,6 +104,8 @@ export default function Sidebar({ drawer = false }: { drawer?: boolean }): React
     { id: "prompts",   label: "Prompt library",      to: "/prompts",          Icon: ScrollText,   group: "Prompts" },
     { id: "prompt-workflows", label: "Multi-step prompts", to: "/prompt-workflows", Icon: Layers, group: "Prompts" },
     { id: "prompt-connect", label: "Connect an AI app", to: "/prompts/connect", Icon: Plug,       group: "Prompts" },
+    // Admins: who's on the team, invite links, sharing outside the company.
+    ...(getUser()?.role === "admin" ? [{ id: "prompt-team", label: "Your team", to: "/prompts/team", Icon: Users, group: "Prompts" } as NavItem] : []),
     { id: "approvals", label: "Waiting for your OK", to: "/approvals",        Icon: ShieldCheck,  group: "Security", badge: pendingCount > 0 ? pendingCount : undefined },
     { id: "agents",    label: "Your AI tools",       to: "/agents",           Icon: LayoutGrid,   group: "Security" },
     { id: "history",   label: "Activity log",        to: "/history",          Icon: Clock,        group: "Security" },
@@ -189,8 +192,8 @@ export default function Sidebar({ drawer = false }: { drawer?: boolean }): React
                 key={item.id}
                 to={item.to}
                 end={item.to === "/"}
-                // /prompts/connect is its own item: don't also light up Library there.
-                className={({ isActive }) => linkClass({ isActive: isActive && !(item.id === "prompts" && pathname.startsWith("/prompts/connect")) })}
+                // /prompts/connect and /prompts/team are their own items: don't also light up Library there.
+                className={({ isActive }) => linkClass({ isActive: isActive && !(item.id === "prompts" && /^\/prompts\/(connect|team)/.test(pathname)) })}
                 title={collapsed ? item.label : undefined}
                 data-tour={item.id === "prompt-connect" ? "connect" : undefined}
               >

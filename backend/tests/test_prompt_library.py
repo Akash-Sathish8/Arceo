@@ -9,6 +9,10 @@ import pytest
 
 from db import DATABASE_URL
 
+# Written for the public library: both companies share outside (see conftest.community_everywhere).
+pytestmark = pytest.mark.usefixtures("community_everywhere")
+
+
 SAFE = {
     "title": "Client email summary",
     "use_case": "agency-ops",

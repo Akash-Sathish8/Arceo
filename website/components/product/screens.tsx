@@ -159,7 +159,7 @@ export function EfficiencyScreen() {
       </div>
       <div className="mb-4 flex items-center justify-between text-[12.5px]">
         <div className="flex gap-1">
-          {["All", "Mine", "Community"].map((f, i) => (
+          {["All", "Mine"].map((f, i) => (
             <span key={f} className={cn("rounded-md px-2.5 py-1", i === 0 ? "bg-white font-medium text-ink shadow-xs ring-1 ring-border" : "text-ink-3")}>{f}</span>
           ))}
         </div>

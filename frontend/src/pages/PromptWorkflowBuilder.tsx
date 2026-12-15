@@ -4,6 +4,7 @@
  * update, with plain warnings when a step needs one. Sequential only in v1.
  */
 
+import { useCommunity } from "@/store/workspace"
 import { useEffect, useMemo, useState } from "react"
 import { useNavigate, useParams } from "react-router-dom"
 import { ArrowDown, Play, Plus, Trash2, X } from "lucide-react"
@@ -113,6 +114,7 @@ export default function PromptWorkflowBuilder() {
   const [loadError, setLoadError] = useState<string | null>(null)
   // Sharing goes to the team unless the person picks Everyone.
   const [visibility, setVisibility] = useState<"public" | "org">("org")
+  const community = useCommunity()
 
   useEffect(() => { listPrompts("all").then((r) => setLibrary(r.prompts)).catch(() => {}) }, [])
   useEffect(() => {
@@ -337,8 +339,8 @@ export default function PromptWorkflowBuilder() {
                     Share{wf.status === "published" ? ` · Shared with ${wf.visibility === "org" ? "your team" : "everyone"}` : " · Only you can see it"}
                   </div>
                   <div style={{ display: "flex", gap: 10, flexWrap: "wrap", alignItems: "center" }}>
-                    <SegControl options={[{ value: "public", label: "Everyone" }, { value: "org", label: "Just my team" }] as const} value={visibility} onChange={setVisibility} />
-                    <Button onClick={() => publishWorkflow(wf.id, visibility).then((w) => { setWf(w); toast("Shared") }).catch((e: Error) => toast(e.message, "error"))}>
+                    {community && <SegControl options={[{ value: "public", label: "Everyone" }, { value: "org", label: "Just my team" }] as const} value={visibility} onChange={setVisibility} />}
+                    <Button onClick={() => publishWorkflow(wf.id, community ? visibility : "org").then((w) => { setWf(w); toast("Shared") }).catch((e: Error) => toast(e.message, "error"))}>
                       {wf.status === "published" ? "Share the update" : "Share"}
                     </Button>
                     {wf.status === "published" && (

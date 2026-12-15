@@ -26,6 +26,8 @@ import NotFound from '@/pages/NotFound'
 import PromptLibrary from '@/pages/PromptLibrary'
 import PromptDetail from '@/pages/PromptDetail'
 import PromptsConnect from '@/pages/PromptsConnect'
+import PromptsTeam from '@/pages/PromptsTeam'
+import JoinTeam from '@/pages/JoinTeam'
 import ConnectAllow from '@/pages/ConnectAllow'
 import { rememberAfterLogin } from '@/lib/afterLogin'
 import PublicPrompt from '@/pages/PublicPrompt'
@@ -168,6 +170,8 @@ createRoot(document.getElementById('root')!).render(
             <Route path="/prompt-workflows" element={<ProtectedRoute><PromptWorkflows /></ProtectedRoute>} />
             <Route path="/prompt-workflows/:workflowId" element={<ProtectedRoute><PromptWorkflowBuilder /></ProtectedRoute>} />
             <Route path="/prompts/connect" element={<ProtectedRoute><PromptsConnect /></ProtectedRoute>} />
+            <Route path="/prompts/team" element={<ProtectedRoute><PromptsTeam /></ProtectedRoute>} />
+            <Route path="/join/:token" element={<JoinTeam />} />
             {/* Sign in with Arceo: the page an AI app sends you to. Handles signed-out itself. */}
             <Route path="/connect/allow" element={<ConnectAllow />} />
             <Route path="/prompts/:promptId" element={<ProtectedRoute><PromptDetail /></ProtectedRoute>} />

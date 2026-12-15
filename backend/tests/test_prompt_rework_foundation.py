@@ -3,6 +3,8 @@ contract shape, the search stub, the MCP hooks, and migration 0018."""
 
 from __future__ import annotations
 
+import pytest
+
 import re
 import uuid
 from pathlib import Path
@@ -12,6 +14,10 @@ from starlette.routing import Match
 
 from prompts import agent_router, similar_router, similarity
 from tests.prompt_helpers import signup
+
+# Written for the public library: both companies share outside (see conftest.community_everywhere).
+pytestmark = pytest.mark.usefixtures("community_everywhere")
+
 
 MAIN_PY = Path(__file__).resolve().parent.parent / "main.py"
 

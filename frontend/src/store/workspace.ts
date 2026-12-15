@@ -4,6 +4,7 @@
  * localStorage so the first paint is right; the server is the source of truth.
  */
 
+import { useEffect } from 'react'
 import { create } from 'zustand'
 import { apiFetch, isLoggedIn } from '@/lib/api'
 
@@ -25,6 +26,10 @@ function remember(v: Workspace): void {
 
 interface WorkspaceStore {
   workspace: Workspace | null
+  /** Whether this company shares with, and sees prompts from, other companies
+   *  (Team page switch; off by default). null until loaded. */
+  community: boolean | null
+  setCommunity: (v: boolean) => void
   load: () => Promise<Workspace>
   set: (v: Workspace) => Promise<void>
   /** After login/signup, before navigating. */
@@ -33,12 +38,14 @@ interface WorkspaceStore {
 
 export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
   workspace: cached(),
+  community: null,
+  setCommunity: (v) => set({ community: v }),
   load: async () => {
     if (!isLoggedIn()) return get().workspace ?? 'agents'
     try {
-      const r = await apiFetch<{ workspace: Workspace }>('/api/workspace', { skipLogoutOn401: true })
+      const r = await apiFetch<{ workspace: Workspace; community?: boolean }>('/api/workspace', { skipLogoutOn401: true })
       remember(r.workspace)
-      set({ workspace: r.workspace })
+      set({ workspace: r.workspace, community: !!r.community })
       return r.workspace
     } catch {
       return get().workspace ?? 'agents'
@@ -58,4 +65,13 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
 
 export function clearWorkspaceCache(): void {
   try { localStorage.removeItem(KEY) } catch { /* ignore */ }
+}
+
+/** Whether this company shares prompts outside itself (loads it once if needed).
+ *  Treated as off until known, so "Everyone" never flashes up and disappears. */
+export function useCommunity(): boolean {
+  const community = useWorkspaceStore((s) => s.community)
+  const load = useWorkspaceStore((s) => s.load)
+  useEffect(() => { if (community === null) void load() }, [community, load])
+  return community === true
 }

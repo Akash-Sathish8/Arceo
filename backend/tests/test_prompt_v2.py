@@ -17,6 +17,10 @@ from prompts.fixer import fix_prompt
 from prompts.template import VariableSpec
 from tests.prompt_helpers import signup
 
+# Written for the public library: both companies share outside (see conftest.community_everywhere).
+pytestmark = pytest.mark.usefixtures("community_everywhere")
+
+
 REFUND = "Read the support email {{email}} and send a reply to the customer. Issue a refund if they ask."
 
 
@@ -73,13 +77,13 @@ def test_signup_for_prompts_sets_the_workspace(client):
     r = client.post("/api/auth/signup", json={"email": email, "password": "pw12345678", "workspace": "prompts"})
     assert r.status_code == 200 and r.json()["user"]["workspace"] == "prompts"
     h = {"Authorization": f"Bearer {r.json()['token']}"}
-    assert client.get("/api/workspace", headers=h).json() == {"workspace": "prompts"}
+    assert client.get("/api/workspace", headers=h).json()["workspace"] == "prompts"
     assert client.put("/api/workspace", headers=h, json={"workspace": "agents"}).json() == {"workspace": "agents"}
     assert client.put("/api/workspace", headers=h, json={"workspace": "nope"}).status_code == 422
 
 
 def test_default_signup_stays_agents(client, org):
-    assert client.get("/api/workspace", headers=org["headers"]).json() == {"workspace": "agents"}
+    assert client.get("/api/workspace", headers=org["headers"]).json()["workspace"] == "agents"
 
 
 # ── #4 fix it for me ─────────────────────────────────────────────────────

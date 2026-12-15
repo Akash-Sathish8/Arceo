@@ -1430,6 +1430,10 @@ if (await enforce("Stripe", "create_refund", { amount: 500 })) {
                   Add someone to this workspace. They'll see the same agents, spend, and
                   simulations you do. What they can change depends on the role you pick.
                 </p>
+                <p style={{ fontSize: 13, color: "var(--text-secondary)", marginBottom: 12 }}>
+                  Easier: make an invite link on <a href="/prompts/team" style={{ color: "var(--text-primary)", textDecoration: "underline" }}>Your team</a>.
+                  People join with their own password, and you don't have to pass one on.
+                </p>
 
                 {inviteSent ? (
                   <div

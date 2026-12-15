@@ -15,6 +15,15 @@ globalThis.sessionStorage = {
 describe("afterLogin", () => {
   beforeEach(() => sessionStorage.clear())
 
+  it("brings you back to a team invite link after signing in, and only that shape", () => {
+    rememberAfterLogin("/join/abcDEF123_-xyz7890abcDEF123_-xy")
+    expect(takeAfterLogin()).toBe("/join/abcDEF123_-xyz7890abcDEF123_-xy")
+    rememberAfterLogin("/join/short")
+    expect(takeAfterLogin()).toBeNull()
+    rememberAfterLogin("//evil.example/join/abcDEF123_-xyz7890")
+    expect(takeAfterLogin()).toBeNull()
+  })
+
   it("brings you back to the Allow page once", () => {
     rememberAfterLogin("/connect/allow?request=Abc_def-1234567890xyz")
     expect(takeAfterLogin()).toBe("/connect/allow?request=Abc_def-1234567890xyz")

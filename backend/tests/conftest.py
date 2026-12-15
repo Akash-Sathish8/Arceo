@@ -127,6 +127,16 @@ def _reset_shared_state():
 
 
 @pytest.fixture()
+def community_everywhere(monkeypatch):
+    """Every company shares outside itself. Prompts sharing-outside is off by default
+    since 0020 (store.community_on); tests written about the public library and
+    cross-company reads use this, as if both companies had turned it on. The switch
+    itself is tested in test_prompt_teams.py."""
+    from prompts import store
+    monkeypatch.setattr(store, "community_on", lambda org_id: True)
+
+
+@pytest.fixture()
 def client():
     """App client; entering the context runs startup (init_db seeds the default org)."""
     from fastapi.testclient import TestClient

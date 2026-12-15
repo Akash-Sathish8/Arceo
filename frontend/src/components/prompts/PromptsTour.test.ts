@@ -5,6 +5,7 @@ vi.mock("driver.js/dist/driver.css", () => ({}))
 
 import librarySrc from "../../pages/PromptLibrary.tsx?raw"
 import sidebarSrc from "../layout/Sidebar.tsx?raw"
+import getStartedSrc from "./GetStarted.tsx?raw"
 import { TOUR_STEPS, markTourSeen, planTour, tourSeen, type TourTarget } from "./PromptsTour"
 
 function memory() {
@@ -26,8 +27,8 @@ describe("first-time Prompts tour", () => {
     expect(tourSeen("u1", undefined)).toBe(true)
   })
 
-  it("is five short steps, with no em dashes or app names that may not be there", () => {
-    expect(TOUR_STEPS).toHaveLength(5)
+  it("is six short steps, with no em dashes or app names that may not be there", () => {
+    expect(TOUR_STEPS).toHaveLength(6)
     for (const s of TOUR_STEPS) {
       expect(s.body).not.toMatch(/—/)
       expect(s.body.split(/\s+/).length).toBeLessThanOrEqual(24)
@@ -37,13 +38,19 @@ describe("first-time Prompts tour", () => {
 
   it("keeps every step when everything is on screen", () => {
     const plan = planTour(() => ({}) as Element)
-    expect(plan.map((p) => p.spec.target ?? "welcome")).toEqual(["welcome", "search", "send", "new-prompt", "connect"])
+    expect(plan.map((p) => p.spec.target ?? "welcome")).toEqual(["welcome", "search", "send", "new-prompt", "get-started", "connect"])
   })
 
   it("an empty library skips search and Send, keeps New prompt", () => {
     const present = new Set<TourTarget>(["search", "new-prompt", "connect"])
     const plan = planTour((t) => (present.has(t) ? ({} as Element) : null))
     expect(plan.map((p) => p.spec.target ?? "welcome")).toEqual(["welcome", "new-prompt", "connect"])
+  })
+
+  it("a new company's admin is shown the Get started list before connecting", () => {
+    const present = new Set<TourTarget>(["new-prompt", "get-started", "connect"])
+    const plan = planTour((t) => (present.has(t) ? ({} as Element) : null))
+    expect(plan.map((p) => p.spec.target ?? "welcome")).toEqual(["welcome", "new-prompt", "get-started", "connect"])
   })
 
   it("leaves out New prompt for a viewer, and centers the sidebar step on phones", () => {
@@ -54,7 +61,7 @@ describe("first-time Prompts tour", () => {
   })
 
   it("every step's hook is really in the page code", () => {
-    const pages = librarySrc + sidebarSrc
+    const pages = librarySrc + sidebarSrc + getStartedSrc
     for (const s of TOUR_STEPS) if (s.target) expect(pages).toMatch(new RegExp(`(data-tour=\\{?"${s.target}"|\\? "${s.target}" :)`))
   })
 })

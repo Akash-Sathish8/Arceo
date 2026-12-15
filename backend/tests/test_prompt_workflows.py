@@ -4,6 +4,10 @@ from __future__ import annotations
 
 import pytest
 
+# Written for the public library: both companies share outside (see conftest.community_everywhere).
+pytestmark = pytest.mark.usefixtures("community_everywhere")
+
+
 SUMMARIZE = {"title": "Summarize email", "body": "Summarize this email in 3 bullets:\n{{email}}",
              "variables": {"email": {"expected_tokens": 400}}, "expected_output_tokens": 80}
 REPLY = {"title": "Reply and refund", "body": "Using these notes:\n{{notes}}\nSend a reply to the customer "

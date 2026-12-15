@@ -6,7 +6,7 @@
 
 import { takeAfterLogin } from "@/lib/afterLogin"
 import { useState } from "react"
-import { useNavigate } from "react-router-dom"
+import { useNavigate, useSearchParams } from "react-router-dom"
 import { AlertCircle } from "lucide-react"
 import LogoMark, { ArceoWordmark } from "@/components/shared/LogoMark"
 import { Button } from "@/components/ui/Button"
@@ -21,7 +21,10 @@ export default function PromptsAuth() {
   const navigate = useNavigate()
   const prime = useWorkspaceStore((s) => s.prime)
   const load = useWorkspaceStore((s) => s.load)
-  const [mode, setMode] = useState<"signup" | "signin">("signup")
+  // ?mode=signin: sent here from the AI-app "Allow" page or a join link, where
+  // making a new account would put the person in a new, empty company.
+  const [params] = useSearchParams()
+  const [mode, setMode] = useState<"signup" | "signin">(params.get("mode") === "signin" ? "signin" : "signup")
   const [email, setEmail] = useState("")
   const [password, setPassword] = useState("")
   const [busy, setBusy] = useState(false)
@@ -44,7 +47,7 @@ export default function PromptsAuth() {
         navigate(takeAfterLogin() ?? "/prompts")
       } else {
         const r = await apiFetch<AuthResponse>("/api/auth/login", {
-          method: "POST", skipLogoutOn401: true, body: JSON.stringify({ email: email.trim(), password }),
+          method: "POST", skipLogoutOn401: true, body: JSON.stringify({ email: email.trim(), password, strict: true }),
         })
         setToken(r.token); setUser(r.user)
         const ws = await load()
@@ -73,6 +76,11 @@ export default function PromptsAuth() {
           {mode === "signup"
             ? "Free to start. Save the prompts your team uses, fill in the blanks, and send them to ChatGPT, Claude or any AI app."
             : "Sign in to your prompt library."}
+        </p>
+        <p style={{ fontSize: "var(--fs-small)", color: "var(--ink-500)", marginTop: 8, lineHeight: 1.5 }}>
+          {mode === "signup"
+            ? "Joining a team that already uses Arceo? Use the invite link your admin sent, so you land in their library."
+            : "Use the Arceo account your team invited you with. No account yet? Ask your admin for an invite link."}
         </p>
         {error && (
           <div role="alert" style={{ display: "flex", gap: 8, alignItems: "flex-start", marginTop: 16, padding: "10px 12px", borderRadius: "var(--radius-md)", background: "var(--critical-bg)", color: "var(--critical)", fontSize: "var(--fs-small)" }}>

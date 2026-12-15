@@ -11,6 +11,7 @@
  * text box while typing and once more on Save.
  */
 
+import { useCommunity } from "@/store/workspace"
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { useNavigate, useParams, useSearchParams } from "react-router-dom"
 import { Copy, GitFork, Link2, Pencil, Plus, Send, Trash2, X } from "lucide-react"
@@ -154,6 +155,8 @@ function ShareCard({ prompt, onShare, onUnshare, blocked }: {
   onUnshare: () => void
   blocked: boolean
 }) {
+  // Outside sharing is the company's choice (Team page): off, only the team.
+  const community = useCommunity()
   // A first share goes to the team unless the person picks Everyone: the safer default.
   const [visibility, setVisibility] = useState<"public" | "org">(
     prompt?.status === "published" && prompt.visibility === "public" ? "public" : "org")
@@ -167,12 +170,14 @@ function ShareCard({ prompt, onShare, onUnshare, blocked }: {
         )}
       </div>
       <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap", marginTop: 10 }}>
-        <SegControl
-          options={[{ value: "public", label: "Everyone" }, { value: "org", label: "Just my team" }] as const}
-          value={visibility} onChange={setVisibility}
-        />
-        <Button onClick={() => onShare(visibility)} disabled={blocked}>
-          {prompt?.status === "published" ? "Share the update" : "Share"}
+        {community && (
+          <SegControl
+            options={[{ value: "public", label: "Everyone" }, { value: "org", label: "Just my team" }] as const}
+            value={visibility} onChange={setVisibility}
+          />
+        )}
+        <Button onClick={() => onShare(community ? visibility : "org")} disabled={blocked}>
+          {prompt?.status === "published" ? "Share the update" : community ? "Share" : "Share with my team"}
         </Button>
         {prompt?.status === "published" && (
           <Button variant="ghost" size="sm" onClick={onUnshare}>Stop sharing</Button>

@@ -2385,6 +2385,9 @@ def _view(org_id: Optional[str], public_only: bool) -> tuple:
             own_ids = frozenset(mine.by_id)
             # A teammate's draft is theirs alone (store.draft_rule).
             hidden = store.hidden_draft_ids(conn, org_id)
+            if not store.community_on(org_id):
+                # Sharing outside the company is off: only the team's own prompts.
+                return [mine, public], (lambda e: e.public is False and e.id not in hidden)
             # An org sees its own working copy, never the public twin of it.
             return [mine, public], (lambda e: (e.public is False and e.id not in hidden)
                                     or (e.public is not False and e.id not in own_ids))
@@ -2542,6 +2545,8 @@ def search(query: str, org_id: Optional[str], scope: str = "all", limit: int = 2
         scope, org_id = "public", ""
     elif scope not in ("all", "mine", "public"):
         scope = "all"
+    if scope == "public" and org_id and not store.community_on(org_id):
+        return []
     if scope == "public":
         pools, allow = _view(None, True)
     else:

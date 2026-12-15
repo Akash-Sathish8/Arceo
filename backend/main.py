@@ -1865,9 +1865,19 @@ def _generate_recommendations(radius, chain_result) -> list[dict]:
 
 # ── Auth endpoints ──────────────────────────────────────────────────────────
 
+_PERSONAL_MAIL = frozenset({
+    "gmail.com", "googlemail.com", "outlook.com", "hotmail.com", "live.com", "msn.com", "yahoo.com",
+    "icloud.com", "me.com", "mac.com", "aol.com", "proton.me", "protonmail.com", "gmx.com", "hey.com",
+})
+
+
 class LoginRequest(BaseModel):
     email: str
     password: str
+    # The Prompts sign-in (and the AI-app "Allow" page behind it) sends strict: a
+    # wrong password must say so, never drop a real customer into an empty demo
+    # company (ARCEO_OPEN_DEMO_LOGIN is for the agents demo only).
+    strict: bool = False
 
 
 class SignupRequest(BaseModel):
@@ -1921,6 +1931,10 @@ def signup(req: SignupRequest, request: Request):
         pw_hash = hash_password(req.password)
         name = req.name or req.email.split("@")[0]
         org_name = req.email.split("@")[1] if "@" in req.email else name
+        # A personal mailbox's domain isn't a company: "Join gmail.com" on an invite
+        # link would read wrong. The admin can rename it on the Team page.
+        if org_name.lower() in _PERSONAL_MAIL:
+            org_name = f"{name}'s team"
 
         # Each new account gets its own organization — the tenant boundary every
         # other query scopes by. (The seeded demo admin stays in DEFAULT_ORG_ID.)
@@ -1974,7 +1988,7 @@ def login(req: LoginRequest, request: Request):
         _wipe_demo_data()
         return login_user("admin@actiongate.io", "admin123")
     from auth import open_demo_login_enabled
-    if open_demo_login_enabled():
+    if open_demo_login_enabled() and not req.strict:
         # Real accounts (the seeded admin org) authenticate normally. Anything
         # else, wrong password included, gets its own fresh tenant.
         try:
@@ -8441,6 +8455,7 @@ from prompts.workflow_router import router as _prompt_workflows_router  # noqa: 
 from prompts.battle_router import public_router as _battles_public_router  # noqa: E402
 from prompts.battle_router import router as _battles_router  # noqa: E402
 from prompts.workspace_router import router as _workspace_router  # noqa: E402
+from prompts.team_router import router as _team_router, invite_router as _team_invite_router  # noqa: E402
 from prompts.similar_router import router as _prompts_similar_router  # noqa: E402
 from prompts.similar_router import public_router as _prompts_similar_public_router  # noqa: E402
 from prompts.agent_router import router as _prompts_agent_router  # noqa: E402
@@ -8460,6 +8475,8 @@ app.include_router(_prompt_workflows_router)
 app.include_router(_battles_router)
 app.include_router(_battles_public_router)
 app.include_router(_workspace_router)
+app.include_router(_team_router)
+app.include_router(_team_invite_router)
 # The agent-facing MCP endpoint, <api origin>/mcp. Registered here so it sits
 # before the SPA catch-all, which would otherwise answer GET /mcp with index.html.
 _mount_prompts_mcp(app)

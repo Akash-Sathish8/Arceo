@@ -8,6 +8,7 @@
 const KEY = "arceo.afterLogin"
 const ALLOWED = new RegExp(
   "^(?:/connect/allow\\?request=[A-Za-z0-9_-]{8,64}" +
+  "|/join/[A-Za-z0-9_-]{16,64}" +
   "|/(?:prompts|prompt-workflows|prompt-compare)(?:/[A-Za-z0-9_-]{1,64})?(?:\\?[A-Za-z0-9=&_-]{0,80})?)$")
 
 export function rememberAfterLogin(path: string): void {
