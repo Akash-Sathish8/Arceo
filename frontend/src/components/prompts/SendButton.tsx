@@ -162,7 +162,7 @@ export default function SendButton({ promptId, title, compact = false, signedIn:
     try {
       await sendToAgent(p.id, {})
       void recordUse(p.id, signedIn)
-      toast(`Sent. In your agent, say: ${CONNECTED_SAY}`)
+      toast(`Sent. Now say: ${CONNECTED_SAY}`)
     } catch (e) {
       toast(`Couldn't send it to your agent. ${e instanceof Error ? e.message : "Try again."}`, "error")
     } finally {

@@ -47,8 +47,8 @@ export const CHAIN = {
 
 /** Real wording from the prompt checker (backend/prompts/danger.py, show-secrets). */
 export const PROMPT_WARNING = {
-  title: "Asks your agent to show or share your passwords or keys",
-  detail: "Your passwords and keys would end up written out in the chat, where they can be saved, shared or seen by others.",
+  title: "Asks your agent to show your passwords or keys",
+  detail: "They'd sit in the chat for anyone to see. Your agent can use them unseen.",
 };
 
 export const FORECAST = {

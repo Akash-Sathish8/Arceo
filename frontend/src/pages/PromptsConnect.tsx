@@ -48,7 +48,7 @@ function CodeBlock({ code, label }: { code: string; label: string }) {
         <Button size="sm" variant="secondary" aria-label={label} icon={done ? <Check size={13} /> : <Copy size={13} />}
           onClick={() => {
             void copyText(code).then((ok) => {
-              if (ok) { setDone(true); window.setTimeout(() => setDone(false), 1600) } else toast("Couldn't copy. Select it and copy it.", "error")
+              if (ok) { setDone(true); window.setTimeout(() => setDone(false), 1600) } else toast("Couldn't copy. Copy it by hand.", "error")
             })
           }}>
           {done ? "Copied" : "Copy"}
@@ -67,13 +67,13 @@ function SetupSteps({ setup }: { setup: ConnectSetup }) {
           <a href={setup.installUrl} className="btn btn--primary" style={{ textDecoration: "none" }}>
             <Plug size={14} aria-hidden /> Add to {setup.name}
           </a>
-          <span style={{ fontSize: "var(--fs-micro)", color: "var(--ink-500)" }}>Opens {setup.name} and asks you to confirm.</span>
+          <span style={{ fontSize: "var(--fs-micro)", color: "var(--ink-500)" }}>Opens {setup.name} to confirm.</span>
         </div>
       )}
       {setup.code && <CodeBlock code={setup.code} label={`Copy the ${setup.name} setup`} />}
       <a href={setup.docs} target="_blank" rel="noopener noreferrer"
         style={{ fontSize: "var(--fs-small)", color: "var(--ink-500)", display: "inline-flex", gap: 4, alignItems: "center", width: "fit-content" }}>
-        {setup.name}'s own instructions <ExternalLink size={12} aria-hidden />
+        {setup.name} docs <ExternalLink size={12} aria-hidden />
       </a>
     </div>
   )
@@ -102,27 +102,27 @@ function steps(tab: AppTab): string[] {
   switch (tab) {
     case "claude":
       return [
-        "In Claude (web or desktop), open Settings, then Connectors.",
-        "Click Add custom connector. Name it Arceo and paste the address.",
-        "Click Connect. An Arceo page opens: click Allow.",
+        "Claude → Settings → Connectors.",
+        "Add custom connector. Name: Arceo. Paste the address.",
+        "Connect, then Allow.",
       ]
     case "chatgpt":
       return [
-        "In ChatGPT, open Settings, then Apps (called Connectors on some plans).",
-        "Create a new app. Name it Arceo, paste the address, and pick OAuth for sign-in. If you don't see Create, turn on Developer mode under Advanced.",
-        "An Arceo page opens: click Allow.",
+        "ChatGPT → Settings → Apps (or Connectors).",
+        "Create an app. Name: Arceo. Paste the address. Pick OAuth. (No Create? Turn on Developer mode.)",
+        "Allow.",
       ]
     case "copilot":
       return [
-        "In Microsoft Copilot Studio, open your agent, then Tools, then Add a tool.",
-        "Choose New tool, then Model Context Protocol. Paste the address and pick OAuth 2.0 with dynamic discovery.",
-        "Create it, then connect. An Arceo page opens: click Allow.",
+        "Copilot Studio → your agent → Tools → Add a tool.",
+        "New tool → Model Context Protocol. Paste the address. Pick OAuth 2.0, dynamic discovery.",
+        "Create, connect, then Allow.",
       ]
     case "coding":
       return [
-        "Claude Code: run the line below once in your terminal, then type /mcp and pick Arceo to sign in.",
-        "Cursor, VS Code, Windsurf and others: add a remote MCP server with this address. They open the Arceo page when it's needed.",
-        "Click Allow on the Arceo page.",
+        "Claude Code: run the line below, then /mcp → Arceo.",
+        "Cursor, VS Code, Windsurf: add a remote MCP server with this address.",
+        "Allow.",
       ]
   }
 }
@@ -203,7 +203,7 @@ export default function PromptsConnect() {
       forgetLiveConnection()
       if (fresh?.id === c.id) setFresh(null)
       setConfirmOff(null)
-      toast(`Disconnected ${c.name}. It can't use your prompts any more.`)
+      toast(`Disconnected ${c.name}`)
       load()
     } catch (e) {
       toast((e as Error).message, "error")
@@ -221,15 +221,15 @@ export default function PromptsConnect() {
     <div style={{ padding: PAGE_PAD, maxWidth: 920 }}>
       <SimpleHeader
         title="Connect your AI"
-        line="Then you can ask Claude or ChatGPT for your team's prompts, right where you chat. You do this once."
+        line="Your prompts, inside your AI. One-time setup."
       />
 
       <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
-        <StepCard n={1} tour="address" title="Copy this address" hint="Your AI app needs it once.">
+        <StepCard n={1} tour="address" title="Copy the address">
           <div style={{ maxWidth: 560 }}><CopyLine text={url} label="Copy the address" /></div>
         </StepCard>
 
-        <StepCard n={2} tour="apps" title="Pick your AI app and follow the steps" hint="At the end, an Arceo page opens. Press Allow.">
+        <StepCard n={2} tour="apps" title="Add it to your app">
           <SegControl options={APP_TABS} value={tab} onChange={setTab} />
           <ol style={{ margin: "14px 0 0", paddingLeft: 20, display: "flex", flexDirection: "column", gap: 8 }}>
             {steps(tab).map((t) => (
@@ -239,12 +239,12 @@ export default function PromptsConnect() {
 
           {(tab === "claude" || tab === "chatgpt") && (
             <details style={{ marginTop: 14, borderTop: "1px solid var(--line-soft)", paddingTop: 12 }}>
-              <summary style={{ cursor: "pointer", fontSize: 15, fontWeight: 500, color: "var(--ink-700)" }}>Setting it up for your whole company?</summary>
+              <summary style={{ cursor: "pointer", fontSize: 15, fontWeight: 500, color: "var(--ink-700)" }}>For your whole company</summary>
               <p style={{ ...small, margin: 0, lineHeight: 1.5 }}>
                 {tab === "claude"
-                  ? "On Claude Team or Enterprise, an owner adds Arceo once: Organization settings, then Connectors, then Add a custom connector with this address. Everyone else then finds Arceo under Connectors and clicks Connect."
-                  : "On ChatGPT Business or Enterprise, a workspace admin adds Arceo once from the Admin Console (Apps or Plugins) with this address, and publishes it to the workspace. Everyone else then connects it."}
-                {" "}Each person signs in with the Arceo account they joined your team with, so they see your team's prompts.
+                  ? "Claude Team or Enterprise: an owner adds it once in Organization settings → Connectors. Everyone else clicks Connect."
+                  : "ChatGPT Business or Enterprise: an admin adds it once in the Admin Console and publishes it. Everyone else connects."}
+                {" "}Each person signs in with their own Arceo account.
               </p>
             </details>
           )}
@@ -260,12 +260,12 @@ export default function PromptsConnect() {
               {!showKey ? (
                 <button type="button" onClick={() => setShowKey(true)}
                   style={{ background: "none", border: 0, padding: 0, cursor: "pointer", color: "var(--ink-600)", fontSize: "var(--fs-small)", textDecoration: "underline" }}>
-                  Your tool can't sign in? Use a key instead
+                  Use a key instead
                 </button>
               ) : !fresh ? (
                 <div style={{ display: "flex", gap: 10, alignItems: "flex-end", flexWrap: "wrap" }}>
                   <div style={{ flex: "1 1 220px", maxWidth: 320 }}>
-                    <Label htmlFor="key-label">Name the key (optional)</Label>
+                    <Label htmlFor="key-label">Key name (optional)</Label>
                     <input id="key-label" style={FIELD} value={label} maxLength={60} placeholder="My laptop"
                       onChange={(e) => setLabel(e.target.value)}
                       onKeyDown={(e) => { if (e.key === "Enter") void create() }} />
@@ -275,7 +275,7 @@ export default function PromptsConnect() {
               ) : (
                 <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
                   <p style={{ fontSize: "var(--fs-small)", color: "var(--ink-700)", margin: 0, lineHeight: 1.5 }}>
-                    Here's your key. <b>Copy it now: you won't see it again.</b> Keep it private, like a password.
+                    <b>Copy it now. It won't show again.</b> Keep it private.
                   </p>
                   <CopyLine text={fresh.token} label="Copy the key" />
                   <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
@@ -295,26 +295,26 @@ export default function PromptsConnect() {
           )}
         </StepCard>
 
-        <StepCard n={3} tour="try" title="Try it" hint="Say one of these to your AI app. It finds your team's prompts and asks before saving anything.">
+        <StepCard n={3} tour="try" title="Try it" hint="Say one of these to your AI.">
           <div style={{ display: "flex", flexDirection: "column", gap: 8, maxWidth: 560 }}>
             {TRY_SAYING.map((t) => <CopyLine key={t} text={t} label={`Copy: ${t}`} />)}
           </div>
           <p style={{ ...small, margin: "14px 0 8px" }}>
-            The last one runs a prompt you sent from Arceo with Send it, then My AI app. Check it works:
+            Test the connection:
           </p>
           <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }} role="status" aria-live="polite">
             <Button variant="secondary" icon={<Send size={14} />} disabled={!mineActive.length || test.phase === "waiting"}
               onClick={() => void runTest()}>
-              {test.phase === "idle" ? "Send a test" : "Send another test"}
+              {test.phase === "idle" ? "Send a test" : "Send again"}
             </Button>
             {!mineActive.length && <span style={small}>Connect an app first.</span>}
-            {test.phase === "waiting" && <span style={small}>Sent. Now say “{CONNECTED_SAY}” in your AI app…</span>}
+            {test.phase === "waiting" && <span style={small}>Sent. Now say “{CONNECTED_SAY}”…</span>}
             {test.phase === "got-it" && (
               <span style={{ fontSize: "var(--fs-small)", color: "var(--ink-800)", display: "inline-flex", gap: 6, alignItems: "center" }}>
-                <Check size={15} aria-hidden /> {test.earlier ? "Your app picked up a prompt you sent earlier. You're connected." : "Your app got it. You're connected."}
+                <Check size={15} aria-hidden /> Connected.
               </span>
             )}
-            {test.phase === "timed-out" && <span style={small}>Nothing yet. Check the steps above, then try again.</span>}
+            {test.phase === "timed-out" && <span style={small}>Nothing yet. Recheck the steps.</span>}
           </div>
         </StepCard>
 
@@ -330,7 +330,7 @@ export default function PromptsConnect() {
           {loadError ? <ErrorState message={loadError} onRetry={load} /> : rows === null ? (
             <div className="skeleton" style={{ height: 40 }} aria-busy="true" />
           ) : active.length === 0 ? (
-            <p style={{ ...small, margin: 0 }}>{everyone ? "Nobody in your workspace has connected an app yet." : "None yet."}</p>
+            <p style={{ ...small, margin: 0 }}>None yet.</p>
           ) : (
             <ul style={{ listStyle: "none", margin: 0, padding: 0, display: "flex", flexDirection: "column" }}>
               {active.map((c) => (
@@ -345,7 +345,7 @@ export default function PromptsConnect() {
                     </div>
                   </div>
                   <Button variant="ghost" size="sm" onClick={() => void turnOff(c)}>
-                    {confirmOff === c.id ? "Click again to disconnect" : "Disconnect"}
+                    {confirmOff === c.id ? "Confirm" : "Disconnect"}
                   </Button>
                 </li>
               ))}

@@ -33,7 +33,7 @@ describe("Warnings", () => {
   it("one plain item per problem, with no rating anywhere", () => {
     const html = renderToStaticMarkup(<Warnings danger={danger([reason(), reason({ id: "y", severity: "medium", title: "Medium thing" })])} />)
     const t = text(html)
-    expect(t).toContain("Read this before you use it")
+    expect(t).toContain("Check this first")
     expect(t).toContain("Someone could hide instructions in the email")
     expect(t).toContain("Text pasted into the email blank")
     expect(t).not.toContain("Medium thing")
@@ -66,9 +66,9 @@ describe("Warnings", () => {
     const secret = reason({ id: "data_exposure:secret:body", severity: "critical", title: "A password or key is in the prompt", detail: "Take it out.", dismissable: false })
     const t = text(renderToStaticMarkup(
       <Warnings danger={danger([reason(), secret], ["secret_in_prompt"])} fixDraft={draft} editable onFixed={() => {}} />))
-    expect(t).toContain("Read these 2 things before you use it")
+    expect(t).toContain("Check 2 things first")
     expect(t.indexOf("A password or key")).toBeLessThan(t.indexOf("Someone could hide"))   // worst first
-    expect(t).toContain("This has to come out before you can share it.")
+    expect(t).toContain("Remove to share.")
     expect(t).not.toMatch(RATING)
   })
 
@@ -90,7 +90,7 @@ describe("Warnings", () => {
 
   it("keeps Undo reachable after a fix clears every warning", () => {
     const t = text(renderToStaticMarkup(<Warnings danger={danger([])} editable onUndoFix={() => {}} />))
-    expect(t).toContain("We changed the prompt to make it safer")
+    expect(t).toContain("Made safer")
     expect(t).toContain("Undo")
     expect(renderToStaticMarkup(<Warnings danger={danger([])} onUndoFix={() => {}} />)).toBe("")   // not for readers
   })

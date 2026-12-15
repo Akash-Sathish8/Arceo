@@ -318,7 +318,7 @@ describe("DuplicateCard copy", () => {
 describe("DuplicateSaveSheet copy", () => {
   it("asks once, in plain words", () => {
     const t = text(render(<DuplicateSaveSheet match={match()} onUse={() => {}} onSaveAnyway={() => {}} onCancel={() => {}} />))
-    expect(t).toContain("This one's already in the library")
+    expect(t).toContain("Already in the library")
     expect(t).toContain("“Client email to 3 bullets” by Arceo Library does the same job.")
     expect(t).toContain("Use that one")
     expect(t).toContain("Save mine anyway")
@@ -326,7 +326,7 @@ describe("DuplicateSaveSheet copy", () => {
   })
   it("says so when it's the person's own", () => {
     const t = text(render(<DuplicateSaveSheet match={match({ owned: true })} onUse={() => {}} onSaveAnyway={() => {}} onCancel={() => {}} />))
-    expect(t).toContain("You already have this one")
+    expect(t).toContain("You already have this")
     expect(t).toContain("Open mine")
     expect(t).not.toContain("by Arceo Library")
   })

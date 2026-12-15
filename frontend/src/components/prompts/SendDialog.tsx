@@ -100,7 +100,7 @@ export function CopyLine({ text, label }: { text: string; label: string }) {
       <Button size="sm" variant="secondary" aria-label={label} icon={done ? <Check size={13} /> : <Copy size={13} />}
         onClick={() => {
           void copyText(text).then((ok) => {
-            if (ok) { setDone(true); window.setTimeout(() => setDone(false), 1600) } else toast("Couldn't copy. Select it and copy it.", "error")
+            if (ok) { setDone(true); window.setTimeout(() => setDone(false), 1600) } else toast("Couldn't copy. Copy it by hand.", "error")
           })
         }}>
         {done ? "Copied" : "Copy"}
@@ -110,9 +110,9 @@ export function CopyLine({ text, label }: { text: string; label: string }) {
 }
 
 function TargetButton({ target, last, onPick }: { target: AgentTarget; last: boolean; onPick: (t: AgentTarget) => void }) {
-  const hint = target.kind === "mcp" ? "Sends it straight to your agent"
-    : target.kind === "link" ? (target.sendsImmediately ? "Opens and asks right away" : "Opens with it filled in")
-    : "Copies it for you to paste"
+  const hint = target.kind === "mcp" ? "Straight to your agent"
+    : target.kind === "link" ? (target.sendsImmediately ? "Opens and asks" : "Opens, filled in")
+    : "Copies to paste"
   return (
     <button type="button" onClick={() => onPick(target)}
       className="ag-card"
@@ -260,7 +260,7 @@ export default function SendDialog({ prompt, signedIn, onClose, initialValues, s
         <div style={{ display: "flex", gap: 10, alignItems: "flex-start", padding: "12px 14px", borderRadius: "var(--radius-md)", background: "var(--high-bg)", border: "1px solid var(--high-line)" }}>
           <AlertTriangle size={16} style={{ color: "var(--high)", flexShrink: 0, marginTop: 2 }} />
           <div style={{ minWidth: 0 }}>
-            <div style={{ fontWeight: 600, fontSize: "var(--fs-body)", color: "var(--ink-900)" }}>Read this before sending</div>
+            <div style={{ fontWeight: 600, fontSize: "var(--fs-body)", color: "var(--ink-900)" }}>Check this first</div>
             <ul style={{ margin: "6px 0 0", padding: 0, listStyle: "none", display: "flex", flexDirection: "column", gap: 6 }}>
               {warnings.map((w) => (
                 <li key={w.id} style={{ fontSize: "var(--fs-small)", color: "var(--ink-700)", lineHeight: 1.5 }}>
@@ -272,8 +272,8 @@ export default function SendDialog({ prompt, signedIn, onClose, initialValues, s
         </div>
         <p style={{ fontSize: "var(--fs-small)", color: "var(--ink-500)", marginTop: 10, lineHeight: 1.5 }}>
           {confirm.kind === "mcp"
-            ? "If your AI app can change files or run things on your computer, it may act on this. Only send it if you're happy with what it asks for."
-            : `${confirm.name} can change files and run things on your computer. Only send it if you're happy with what it asks for.`}
+            ? "Your AI app may act on this. Send only if you're sure."
+            : `${confirm.name} can change files on your computer. Send only if you're sure.`}
         </p>
         <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 14, flexDirection: mobile ? "column-reverse" : "row", justifyContent: "flex-end" }}>
           <Button variant="secondary" className={mobile ? "btn--block" : undefined} onClick={() => setConfirm(null)}>Back</Button>
@@ -287,21 +287,21 @@ export default function SendDialog({ prompt, signedIn, onClose, initialValues, s
     content = (
       <div>
         <p style={{ fontSize: "var(--fs-small)", color: "var(--ink-500)", margin: "0 0 14px" }}>
-          Give it your context in each box. Then pick your AI.
+          Add your context, then pick your AI.
         </p>
         <BlankFields names={names} values={values} variables={prompt.variables}
           onChange={(n, v) => setValues((cur) => ({ ...cur, [n]: v }))} />
-        <div style={{ ...EYEBROW, marginTop: 16 }}>What the AI will get</div>
+        <div style={{ ...EYEBROW, marginTop: 16 }}>Preview</div>
         <pre style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere", fontFamily: "var(--font-sans)", fontSize: "var(--fs-small)", lineHeight: 1.55, background: "var(--paper-2)", padding: 12, borderRadius: "var(--radius-md)", margin: "6px 0 0", maxHeight: 200, overflow: "auto", color: "var(--ink-800)" }}>
           {filled}
         </pre>
         {empty.length > 0 && (
           <p style={{ fontSize: "var(--fs-micro)", color: "var(--ink-500)", marginTop: 6 }}>
-            Still blank: {empty.map(blankName).join(", ")}. {empty.length === 1 ? "It goes" : "They go"} in [brackets] so you can fill {empty.length === 1 ? "it" : "them"} in there.
+            Still blank: {empty.map(blankName).join(", ")}. Left in [brackets].
           </p>
         )}
         <div style={{ display: "flex", justifyContent: "flex-end", marginTop: 14 }}>
-          <Button className={mobile ? "btn--block" : undefined} onClick={() => setStep("choose")}>Next: pick your AI</Button>
+          <Button className={mobile ? "btn--block" : undefined} onClick={() => setStep("choose")}>Next</Button>
         </div>
       </div>
     )
@@ -311,7 +311,7 @@ export default function SendDialog({ prompt, signedIn, onClose, initialValues, s
         {names.length > 0 && (
           <button type="button" onClick={() => setStep("fill")}
             style={{ display: "inline-flex", alignItems: "center", gap: 5, border: 0, background: "none", padding: 0, cursor: "pointer", font: "inherit", fontSize: "var(--fs-small)", color: "var(--ink-500)", marginBottom: 10 }}>
-            <ArrowLeft size={13} /> Back to your context{empty.length > 0 ? ` (${empty.length} still empty)` : ""}
+            <ArrowLeft size={13} /> Back{empty.length > 0 ? ` (${empty.length} empty)` : ""}
           </button>
         )}
         {connected && prompt.unsaved && !searching && (
@@ -326,13 +326,13 @@ export default function SendDialog({ prompt, signedIn, onClose, initialValues, s
               <TargetButton target={CONNECTED_TARGET} last={lastUsable?.id === CONNECTED_TARGET.id} onPick={pick} />
             </div>
             <p style={{ fontSize: "var(--fs-micro)", color: "var(--ink-400)", marginTop: 6 }}>
-              Kept for 24 hours so your AI app can pick it up.
+              Waits 24 hours.
             </p>
           </div>
         )}
         {expanded && (
           <div style={{ marginBottom: 12 }}>
-            <Input icon={<Search size={14} />} placeholder="Search apps and agents" value={query} aria-label="Search apps and agents"
+            <Input icon={<Search size={14} />} placeholder="Search apps" value={query} aria-label="Search apps and agents"
               autoFocus onChange={(e) => setQuery(e.target.value)} />
           </div>
         )}
@@ -359,13 +359,13 @@ export default function SendDialog({ prompt, signedIn, onClose, initialValues, s
           <Button variant="ghost" size="sm" icon={expanded ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
             aria-expanded={expanded}
             onClick={() => { setExpanded((v) => !v); setQuery("") }}>
-            {expanded ? "Fewer" : `More (${TARGETS.length} in all)`}
+            {expanded ? "Fewer" : `All ${TARGETS.length}`}
           </Button>
           <span style={{ flex: 1 }} />
           <Button variant="secondary" size="sm" style={OUTLINE} icon={<Copy size={13} />}
             onClick={() => {
               void copyText(filled).then((ok) => {
-                if (ok) { count(); toast("Copied. Paste it into any AI app.") } else toast("Couldn't copy automatically. Select the text and copy it.", "error")
+                if (ok) { count(); toast("Copied") } else toast("Couldn't copy. Copy it by hand.", "error")
               })
             }}>
             Just copy it
@@ -422,7 +422,7 @@ function DoneView({ done, filled, onAgain, onClose }: { done: Done; filled: stri
 
   const buttons = (
     <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 16, flexDirection: mobile ? "column-reverse" : "row", justifyContent: "flex-end" }}>
-      <Button variant="secondary" className={mobile ? "btn--block" : undefined} onClick={onAgain}>Send somewhere else</Button>
+      <Button variant="secondary" className={mobile ? "btn--block" : undefined} onClick={onAgain}>Send again</Button>
       <Button ref={doneRef} data-autofocus className={mobile ? "btn--block" : undefined} onClick={onClose}>Done</Button>
     </div>
   )
@@ -431,14 +431,14 @@ function DoneView({ done, filled, onAgain, onClose }: { done: Done; filled: stri
     return (
       <div>
         <div style={{ display: "flex", gap: 8, alignItems: "center", fontWeight: 600, fontSize: "var(--fs-body)" }}>
-          <Check size={16} style={{ color: "var(--ink-700)" }} /> Sent. In your AI app, say:
+          <Check size={16} style={{ color: "var(--ink-700)" }} /> Sent. Now say:
         </div>
         <div style={{ marginTop: 10 }}><CopyLine text={CONNECTED_SAY} label="Copy what to say" /></div>
         <p style={{ fontSize: "var(--fs-small)", color: "var(--ink-500)", margin: "12px 0 6px", lineHeight: 1.5 }}>
-          In Claude Code you can also type:
+          Or in Claude Code:
         </p>
         <CopyLine text={CONNECTED_SLASH} label="Copy the Claude Code shortcut" />
-        <p style={{ fontSize: "var(--fs-micro)", color: "var(--ink-400)", marginTop: 10 }}>It waits for your AI app for 24 hours.</p>
+        <p style={{ fontSize: "var(--fs-micro)", color: "var(--ink-400)", marginTop: 10 }}>Waits 24 hours.</p>
         {buttons}
       </div>
     )

@@ -116,7 +116,7 @@ export default function PromptLibrary() {
     <div style={{ padding: PAGE_PAD, maxWidth: 1180 }}>
       <SimpleHeader
         title="Prompts"
-        line="Ready-made messages for your AI. Pick one, give it your context, send it."
+        line="Your team's prompts. Ready to send."
         // An empty library has its own big Add button below, so not a second one up here.
         action={canWrite && !empty && (
           <Button size="lg" data-tour="new-prompt" icon={<Plus size={16} />} onClick={() => navigate("/prompts/new")}>Add a prompt</Button>
@@ -131,7 +131,7 @@ export default function PromptLibrary() {
       {(items === null || items.length > 0 || searching || scope === "public" || community) && (
       <div style={{ display: "flex", gap: 12, alignItems: "center", flexWrap: "wrap", marginBottom: 18 }}>
         <div style={{ flex: "1 1 280px", maxWidth: 620 }} data-tour="search">
-          <Input icon={<Search size={18} />} placeholder="What do you want to do? Like: reply to a customer" aria-label="Search prompts"
+          <Input icon={<Search size={18} />} placeholder="Search prompts" aria-label="Search prompts"
             value={q} onChange={(e) => setQ(e.target.value)} style={{ height: 48, fontSize: 16 }} />
         </div>
         {community && <SegControl options={SCOPES} value={scope} onChange={setScope} />}
@@ -147,13 +147,13 @@ export default function PromptLibrary() {
       ) : shown.length === 0 ? (
         <EmptyState
           icon={<ScrollText size={22} />}
-          title={searching ? "Nothing matches that" : scope === "public" ? "No prompts from other companies yet" : "No prompts yet"}
-          body={searching ? "Try fewer words." : !canWrite ? "When your team adds prompts, they'll show up here." :
-            "Add the messages you send to an AI every week. Or start with a few ready-made ones."}
+          title={searching ? "No matches" : scope === "public" ? "Nothing shared yet" : "No prompts yet"}
+          body={searching ? "Try fewer words." : !canWrite ? "Your team's prompts land here." :
+            "Save what you ask AI every week."}
           action={searching || !canWrite ? undefined : (
             <span style={{ display: "inline-flex", gap: 10, flexWrap: "wrap", justifyContent: "center", marginTop: 6 }}>
               <Button size="lg" data-tour={empty ? "new-prompt" : undefined} icon={<Plus size={16} />} onClick={() => navigate("/prompts/new")}>Add a prompt</Button>
-              {scope !== "public" && <Button size="lg" variant="secondary" style={OUTLINE} onClick={() => setStarters(true)}>Add ready-made ones</Button>}
+              {scope !== "public" && <Button size="lg" variant="secondary" style={OUTLINE} onClick={() => setStarters(true)}>Browse starters</Button>}
             </span>
           )}
         />

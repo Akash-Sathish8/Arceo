@@ -4,7 +4,7 @@
  * Using it: two big numbered steps, "1 Give it your context" and "2 Send it to
  * your AI", with the whole message one click away. Plain warnings show only
  * when something applies. Change / Share / Delete are small buttons below;
- * the cost is folded under "What it costs".
+ * the cost is folded under "Cost".
  *
  * Writing it (new prompt, or Change it): "1 Give it a name", "2 Tell the AI
  * what to do" (with Add a blank and the "already in the library?" check),
@@ -69,8 +69,7 @@ function VariablesTable({ names, vars, untrusted, onChange }: {
 }) {
   if (names.length === 0) {
     return <p style={{ fontSize: "var(--fs-small)", color: "var(--ink-500)", lineHeight: 1.5, margin: 0 }}>
-      No blanks yet. A blank is a spot you fill in each time you use the prompt, like an email you paste in.
-      Press <b>Add a blank</b> under the prompt to make one.
+      No blanks yet. Press <b>Add a blank</b> to make one.
     </p>
   }
   return (
@@ -82,7 +81,7 @@ function VariablesTable({ names, vars, untrusted, onChange }: {
             <th style={TH}>Blank</th>
             <th style={TH}>Example</th>
             <th style={TH}>Usual words</th>
-            <th style={TH}>Who writes it</th>
+            <th style={TH}>Written by</th>
           </tr>
         </thead>
         <tbody>
@@ -109,7 +108,7 @@ function VariablesTable({ names, vars, untrusted, onChange }: {
                     onChange={(e) => onChange(n, { ...spec, untrusted: e.target.value === "auto" ? undefined : e.target.value === "untrusted" })}
                     style={FIELD}>
                     <option value="auto">Guess: {isUntrusted ? "someone else" : "you"}</option>
-                    <option value="untrusted">Someone else (emails, web pages, customers)</option>
+                    <option value="untrusted">Someone else</option>
                     <option value="trusted">Me</option>
                   </select>
                 </td>
@@ -128,7 +127,7 @@ function OutputLength({ tokens, onChange }: { tokens: number | null; onChange: (
   const value = custom ? "custom" : preset?.key ?? "custom"
   return (
     <div>
-      <Label>How long are answers?</Label>
+      <Label>Answer length</Label>
       <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
         <SegControl
           options={[...OUTPUT_PRESETS.map((p) => ({ value: p.key, label: p.label })), { value: "custom", label: "Words" }] as const}
@@ -175,7 +174,7 @@ function ShareButtons({ prompt, onShare, onUnshare, blocked }: {
   return (
     <>
       {prompt!.visibility === "public" && (
-        <Button variant="ghost" icon={<Globe size={15} />} onClick={() => onShare("public")} disabled={blocked}>Share my latest changes</Button>
+        <Button variant="ghost" icon={<Globe size={15} />} onClick={() => onShare("public")} disabled={blocked}>Share changes</Button>
       )}
       {link && (
         <Button variant="ghost" icon={<Copy size={15} />} onClick={() => navigator.clipboard?.writeText(link).then(() => toast("Link copied"))}>Copy link</Button>
@@ -284,7 +283,7 @@ export default function PromptDetail() {
   }), [draft.body, draft.title, draft.description, draft.use_case, draft.variables])
 
   async function save(opts: { stayEditing?: boolean } = {}): Promise<Prompt | null> {
-    if (!draft.title.trim() || !draft.body.trim()) { toast("Give the prompt a name and some text first.", "error"); return null }
+    if (!draft.title.trim() || !draft.body.trim()) { toast("Add a name and text first.", "error"); return null }
     // "Is this already in the library?" once more, carefully, before anything is
     // saved. Only when the text is new: a saved prompt whose text didn't change
     // was already checked (and kept) when it was first saved.
@@ -317,7 +316,7 @@ export default function PromptDetail() {
       const p = await publishPrompt(saved.id, visibility)
       forgetPrompt(saved.id)
       setPrompt(p); setDraft(toDraft(p))
-      toast(visibility === "public" ? "Shared. Anyone with Arceo can find and use it." : "Shared with your team")
+      toast(visibility === "public" ? "Shared with everyone" : "Shared with your team")
     } catch (e) {
       toast((e as Error).message, "error")
     }
@@ -368,7 +367,7 @@ export default function PromptDetail() {
   async function onFork() {
     try {
       const p = await forkPrompt(prompt!.id)
-      toast("Saved a copy to your library. Change it however you like.")
+      toast("Copied to your prompts")
       navigate(`/prompts/${p.id}?edit=1`)
     } catch (e) { toast((e as Error).message, "error") }
   }
@@ -385,19 +384,19 @@ export default function PromptDetail() {
       forgetPrompt(prompt!.id)
       if (!p) {
         // It went back to being its author's private draft, which only they can open.
-        toast("No longer shared. Only the person who wrote it can see it now.")
+        toast("Unshared")
         navigate("/prompts")
         return
       }
       setPrompt(p); setDraft(toDraft(p))
-      toast("No longer shared")
+      toast("Unshared")
     } catch (e) {
       toast((e as Error).message, "error")
     }
   }
 
   function cancelEdit() {
-    if (dirty.current && !window.confirm("Throw away your changes?")) return
+    if (dirty.current && !window.confirm("Discard changes?")) return
     if (prompt) setDraft(toDraft(prompt))
     dirty.current = false
     setPreFix(null)
@@ -410,8 +409,8 @@ export default function PromptDetail() {
     if (/not found/i.test(loadError)) {
       return (
         <div style={{ padding: PAGE_PAD }}>
-          <EmptyState title="This prompt isn't here"
-            body="It may have been deleted or made private, or the link is wrong."
+          <EmptyState title="Prompt not found"
+            body="Deleted, private, or a bad link."
             action={<Button onClick={() => navigate("/prompts")}>Back to prompts</Button>} />
         </div>
       )
@@ -421,8 +420,8 @@ export default function PromptDetail() {
   if (isNew && !canWrite) {
     return (
       <div style={{ padding: PAGE_PAD }}>
-        <EmptyState title="You can use prompts, not add them"
-          body="Your account can find, fill in and send prompts. Ask an admin on your team if you'd like to add your own."
+        <EmptyState title="View-only account"
+          body="Ask an admin to add prompts."
           action={<Button onClick={() => navigate("/prompts")}>Back to prompts</Button>} />
       </div>
     )
@@ -443,7 +442,7 @@ export default function PromptDetail() {
   // ── Read view: two numbered steps and one big button ─────────────────────
   if (!editing && prompt) {
     const status = owned
-      ? (prompt.status === "published" ? (prompt.visibility === "org" ? "Your team can use this." : "Everyone can use this.") : "Only you can see this. Share it when you're ready.")
+      ? (prompt.status === "published" ? (prompt.visibility === "org" ? "Shared with your team." : "Shared with everyone.") : "Only you can see this.")
       : prompt.author_name ? `From ${prompt.author_name}.` : null
     const hasBlanks = names.length > 0
     return (
@@ -458,15 +457,15 @@ export default function PromptDetail() {
           <Warnings prompt={prompt} compact={!owned} editable={mayEdit}
             onChanged={(p) => { setPrompt(p); setDraft((d) => withServerDismissed(d, p)) }} />
           {hasBlanks && (
-            <StepCard n={1} tour="blanks" title="Give it your context" hint="Type your own details in each box. They stay on your computer until you send it.">
+            <StepCard n={1} tour="blanks" title="Give it your context" hint="Stays private until you send.">
               <BlankFields names={names} values={values} variables={prompt.variables} idPrefix="read"
                 onChange={(n, v) => setValues((cur) => ({ ...cur, [n]: v }))} />
             </StepCard>
           )}
-          <StepCard n={hasBlanks ? 2 : 1} title="Send it to your AI" hint="Pick ChatGPT, Claude or another app. Or just copy it.">
+          <StepCard n={hasBlanks ? 2 : 1} title="Send it" hint="ChatGPT, Claude, or copy.">
             <Button size="lg" data-tour="send" icon={<Send size={16} />} onClick={() => setSending(true)}>Send it</Button>
             <details data-tour="preview" style={{ marginTop: 16 }}>
-              <summary style={SUMMARY}>See the whole message</summary>
+              <summary style={SUMMARY}>Full message</summary>
               <div style={{ marginTop: 10, padding: 14, borderRadius: 10, background: "var(--paper-2)" }}>
                 <PromptText body={fillPrompt(prompt.body, values, blankPlaceholder)} />
               </div>
@@ -478,23 +477,23 @@ export default function PromptDetail() {
           <div data-tour="owner" style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center", marginTop: 22 }}>
             {mayEdit ? (
               <>
-                <Button variant="secondary" style={OUTLINE} icon={<Pencil size={15} />} onClick={() => setEditing(true)}>Change it</Button>
+                <Button variant="secondary" style={OUTLINE} icon={<Pencil size={15} />} onClick={() => setEditing(true)}>Edit</Button>
                 <ShareButtons prompt={prompt} blocked={blocked} onShare={(v) => void share(v)} onUnshare={() => void onUnshare()} />
                 <Button variant="ghost" icon={<Trash2 size={15} />} onClick={onDelete}>
-                  {confirmDelete ? "Press again to delete" : "Delete"}
+                  {confirmDelete ? "Confirm delete" : "Delete"}
                 </Button>
               </>
             ) : (
-              <Button variant="secondary" style={OUTLINE} icon={<GitFork size={15} />} onClick={onFork}>Make my own copy</Button>
+              <Button variant="secondary" style={OUTLINE} icon={<GitFork size={15} />} onClick={onFork}>Copy to mine</Button>
             )}
           </div>
         )}
         {mayEdit && blocked && (
-          <p style={{ fontSize: 14, color: "var(--ink-500)", margin: "8px 0 0" }}>Take out the private details listed above before you share it.</p>
+          <p style={{ fontSize: 14, color: "var(--ink-500)", margin: "8px 0 0" }}>Remove private details to share.</p>
         )}
 
         <details style={{ marginTop: 26 }}>
-          <summary style={SUMMARY}>What it costs</summary>
+          <summary style={SUMMARY}>Cost</summary>
           <div style={{ marginTop: 12 }}>
             <CostPanel cost={cost} runsPerDay={prompt.runs_per_day} preferredModel={prompt.model} />
           </div>
@@ -507,48 +506,47 @@ export default function PromptDetail() {
   // ── Writing view: name, words, save. Everything else under "More options". ──
   const saveButton = (tour?: string) => (
     <Button size="lg" data-tour={tour} loading={saving || guard.checking} onClick={() => void save()}>
-      {isNew ? "Save it" : "Save changes"}
+      {isNew ? "Save" : "Save changes"}
     </Button>
   )
   return (
     <div style={{ padding: PAGE_PAD, maxWidth: 860 }}>
       <SimpleHeader
         back={isNew ? <BackToPrompts /> : undefined}
-        title={isNew ? "Add a prompt" : "Change this prompt"}
+        title={isNew ? "Add a prompt" : "Edit prompt"}
         line={isNew
-          ? "Write what you want the AI to do. Only you can see it until you share it."
-          : prompt?.status === "published" ? "Your team sees your changes when you save." : "Only you can see it until you share it."}
+          ? "Private until you share."
+          : prompt?.status === "published" ? "Your team sees changes on save." : "Private until you share."}
         action={!isNew ? <Button variant="ghost" icon={<X size={15} />} onClick={cancelEdit}>Cancel</Button> : undefined}
       />
 
       {exampleTip && (
         <div style={{ ...CARD, display: "flex", gap: 12, alignItems: "flex-start", marginBottom: 16, background: "var(--accent-soft)" }}>
           <div style={{ flex: 1, fontSize: 15, color: "var(--accent-ink)", lineHeight: 1.5 }}>
-            <b>Here's an example to try.</b> It's risky on purpose: a stranger's email could trick it into giving out refunds.
-            Press <b>Fix it for me</b> and see what changes. Then swap in your own words.
+            <b>An example.</b> Risky on purpose. Press <b>Fix it for me</b>.
           </div>
           <button type="button" aria-label="Dismiss tip" onClick={() => setExampleTip(false)} style={{ border: 0, background: "none", cursor: "pointer", color: "var(--accent-ink)" }}><X size={15} /></button>
         </div>
       )}
 
       <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
-        <StepCard n={1} title="Give it a name" hint="Short, so your team can find it.">
+        <StepCard n={1} title="Name it">
           <input id="p-title" data-tour="name" aria-label="Name" style={BIG_FIELD} value={draft.title}
-            placeholder="Like: Reply to an upset customer" onChange={(e) => set({ title: e.target.value })} />
+            placeholder="Reply to an upset customer" onChange={(e) => set({ title: e.target.value })} />
         </StepCard>
 
-        <StepCard n={2} title="Tell the AI what to do" hint="Write it like a message to a helpful assistant. Or paste one you already use.">
+        <StepCard n={2} title="Write the ask" hint="Or paste one you use.">
           <textarea
             ref={bodyRef}
             id="p-body" data-tour="body" aria-label="What should the AI do?" rows={9} value={draft.body}
-            placeholder={"Like: Write a kind reply to this customer. Say sorry and offer to help.\n{{customer_email}}"}
+            placeholder={"Write a kind reply to this customer.\n{{customer_email}}"}
             onChange={(e) => set({ body: e.target.value })}
             style={{ ...BIG_FIELD, height: "auto", lineHeight: 1.55, resize: "vertical", padding: "12px 14px" }}
           />
           <div style={{ display: "flex", gap: 12, alignItems: "center", flexWrap: "wrap", marginTop: 10 }}>
             <Button variant="secondary" style={OUTLINE} data-tour="add-blank" icon={<Plus size={15} />} onClick={addBlank}>Add a blank</Button>
             <span style={{ fontSize: 14, color: "var(--ink-500)", flex: "1 1 240px", lineHeight: 1.45 }}>
-              A blank is a word that changes each time, like a customer's name. You fill it in when you use the prompt.
+              For words that change each time.
             </span>
           </div>
           <DuplicateCheck draft={matchDraft} excludeId={prompt?.id}
@@ -559,26 +557,26 @@ export default function PromptDetail() {
         <Warnings danger={danger} promptId={prompt?.id} fixDraft={draft} editable
           onFixed={applyFix} onUndoFix={preFix ? undoFix : undefined} onDismiss={onDismiss} />
 
-        <StepCard n={3} title={isNew ? "Save it" : "Save your changes"} hint={isNew ? "You can share it with your team after." : undefined}>
+        <StepCard n={3} title={isNew ? "Save it" : "Save changes"}>
           <div style={{ display: "flex", gap: 10, flexWrap: "wrap", alignItems: "center" }}>
             {saveButton("save")}
-            {draft.body.trim() && <Button variant="ghost" icon={<Send size={15} />} onClick={() => setSending(true)}>Try sending it first</Button>}
+            {draft.body.trim() && <Button variant="ghost" icon={<Send size={15} />} onClick={() => setSending(true)}>Test send</Button>}
           </div>
         </StepCard>
 
         <details style={{ ...CARD, padding: "14px 18px" }}>
-          <summary style={SUMMARY}>More options (you can skip these)</summary>
+          <summary style={SUMMARY}>More options</summary>
           <div style={{ display: "flex", flexDirection: "column", gap: 16, marginTop: 14 }}>
             <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))", gap: 12 }}>
               <div>
-                <Label htmlFor="p-desc">What it does, in one line</Label>
+                <Label htmlFor="p-desc">One-line summary</Label>
                 <input id="p-desc" style={FIELD} value={draft.description}
-                  placeholder="Turns a long email into three short points" onChange={(e) => set({ description: e.target.value })} />
+                  placeholder="Long email to three points" onChange={(e) => set({ description: e.target.value })} />
               </div>
               <div>
                 <Label htmlFor="p-use">Kind of work</Label>
                 <input id="p-use" style={FIELD} value={draft.use_case} list="p-categories"
-                  placeholder="Pick one or type your own" onChange={(e) => set({ use_case: e.target.value })} />
+                  placeholder="Pick or type" onChange={(e) => set({ use_case: e.target.value })} />
                 <datalist id="p-categories">{CATEGORIES.map((c) => <option key={c} value={c} />)}</datalist>
               </div>
             </div>
@@ -593,7 +591,7 @@ export default function PromptDetail() {
             )}
             <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(170px, 1fr))", gap: 12 }}>
               <div>
-                <Label htmlFor="p-runs">Times used a day</Label>
+                <Label htmlFor="p-runs">Uses a day</Label>
                 <input id="p-runs" type="number" min={0} style={FIELD}
                   value={draft.runs_per_day ?? ""} placeholder="e.g. 20"
                   onChange={(e) => set({ runs_per_day: e.target.value ? Number(e.target.value) : null })} />
@@ -602,7 +600,7 @@ export default function PromptDetail() {
                 <Label htmlFor="p-model">Which AI?</Label>
                 <select id="p-model" style={FIELD} value={draft.model ?? ""}
                   onChange={(e) => set({ model: e.target.value || null })}>
-                  <option value="">Not sure (show the cheapest)</option>
+                  <option value="">Any (cheapest)</option>
                   {modelOptions.map((m) => <option key={m} value={m}>{modelName(m)}</option>)}
                 </select>
               </div>
@@ -610,10 +608,10 @@ export default function PromptDetail() {
             <OutputLength tokens={draft.expected_output_tokens} onChange={(t) => set({ expected_output_tokens: t })} />
             <div aria-busy={scoring}>
               {cost ? <CostPanel cost={cost} runsPerDay={draft.runs_per_day} preferredModel={draft.model} writing />
-                : <p style={{ fontSize: 14, color: "var(--ink-500)", margin: 0 }}>Write something to see what it costs a month.</p>}
+                : <p style={{ fontSize: 14, color: "var(--ink-500)", margin: 0 }}>Write something to see the cost.</p>}
             </div>
             <details>
-              <summary style={{ cursor: "pointer", fontSize: 14, color: "var(--ink-500)" }}>For developers: tools it can use</summary>
+              <summary style={{ cursor: "pointer", fontSize: 14, color: "var(--ink-500)" }}>Developer tools</summary>
               <input aria-label="Tools it can use" style={{ ...FIELD, marginTop: 8 }} value={draft.tools.join(", ")}
                 placeholder="gmail.send_email, stripe.create_refund"
                 onChange={(e) => set({ tools: e.target.value.split(",").map((s) => s.trim()).filter(Boolean) })} />
