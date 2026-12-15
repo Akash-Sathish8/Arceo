@@ -30,7 +30,7 @@ const STEPS = [
   },
   {
     title: "Fill in the blanks",
-    body: "Paste in what the prompt needs, such as an article. Leave a blank empty and the AI will ask you for it.",
+    body: "Give it your context.",
     scene: <FillScene />,
     ms: 4500,
   },
