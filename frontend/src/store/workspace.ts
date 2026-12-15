@@ -75,3 +75,9 @@ export function useCommunity(): boolean {
   useEffect(() => { if (community === null) void load() }, [community, load])
   return community === true
 }
+
+/** The simple Prompts app: just prompts, team and connecting an AI app (no agent
+ *  security, cost or builder tools in the menus). */
+export function usePromptsMode(): boolean {
+  return useWorkspaceStore((s) => s.workspace) === 'prompts'
+}

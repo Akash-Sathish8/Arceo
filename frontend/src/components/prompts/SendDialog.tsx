@@ -19,6 +19,7 @@ import { createPortal } from "react-dom"
 import {
   AlertTriangle, ArrowLeft, Blocks, Check, ChevronDown, ChevronUp, Code2, Copy, MessageCircle, Plug, Search, X,
 } from "lucide-react"
+import { OUTLINE } from "@/components/prompts/simple"
 import { Button } from "@/components/ui/Button"
 import { Input } from "@/components/ui/Input"
 import { toast } from "@/components/shared/Toast"
@@ -286,7 +287,7 @@ export default function SendDialog({ prompt, signedIn, onClose, initialValues, s
     content = (
       <div>
         <p style={{ fontSize: "var(--fs-small)", color: "var(--ink-500)", margin: "0 0 14px" }}>
-          Fill in the blanks first. What you type stays on your computer until you send it.
+          Type your own words in each box. Then pick your AI.
         </p>
         <BlankFields names={names} values={values} variables={prompt.variables}
           onChange={(n, v) => setValues((cur) => ({ ...cur, [n]: v }))} />
@@ -300,7 +301,7 @@ export default function SendDialog({ prompt, signedIn, onClose, initialValues, s
           </p>
         )}
         <div style={{ display: "flex", justifyContent: "flex-end", marginTop: 14 }}>
-          <Button className={mobile ? "btn--block" : undefined} onClick={() => setStep("choose")}>Next: choose where to send it</Button>
+          <Button className={mobile ? "btn--block" : undefined} onClick={() => setStep("choose")}>Next: pick your AI</Button>
         </div>
       </div>
     )
@@ -361,7 +362,7 @@ export default function SendDialog({ prompt, signedIn, onClose, initialValues, s
             {expanded ? "Fewer" : `More (${TARGETS.length} in all)`}
           </Button>
           <span style={{ flex: 1 }} />
-          <Button variant="secondary" size="sm" icon={<Copy size={13} />}
+          <Button variant="secondary" size="sm" style={OUTLINE} icon={<Copy size={13} />}
             onClick={() => {
               void copyText(filled).then((ok) => {
                 if (ok) { count(); toast("Copied. Paste it into any AI app.") } else toast("Couldn't copy automatically. Select the text and copy it.", "error")

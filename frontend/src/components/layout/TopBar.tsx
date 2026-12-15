@@ -11,7 +11,9 @@
 
 import { useEffect, useState } from "react";
 import { Link, useLocation, useParams } from "react-router-dom";
-import { Bell, ChevronRight, Menu, Search } from "lucide-react";
+import { Bell, ChevronRight, HelpCircle, Menu, Search } from "lucide-react";
+import { showMeHow } from "@/components/prompts/Walkthrough";
+import { usePromptsMode } from "@/store/workspace";
 import { useIsMobile } from "@/lib/useIsMobile";
 import { useSidebarStore } from "@/store/sidebar";
 import { apiFetch, isLoggedIn } from "@/lib/api";
@@ -33,6 +35,7 @@ const SECTION: Record<string, string> = {
   compare: "Rule changes",
   settings: "Settings",
   prompts: "Prompts",
+  join: "Prompts",
   "prompt-workflows": "Prompts",
   "prompt-compare": "Compare",
   p: "Prompts",
@@ -41,8 +44,9 @@ const SECTION: Record<string, string> = {
 
 const LEAF: Record<string, string> = {
   spend: "Forecast",
-  connect: "Connect an AI app",
-  new: "New prompt",
+  connect: "Connect your AI",
+  new: "Add a prompt",
+  team: "Your team",
   policies: "Policies",
 };
 
@@ -67,9 +71,10 @@ export default function TopBar(): React.ReactElement {
   const mobile = useIsMobile();
   const openDrawer = useSidebarStore((s) => s.setMobileOpen);
   const [pending, setPending] = useState(0);
+  const prompts = usePromptsMode();
 
   useEffect(() => {
-    if (!isLoggedIn()) return;
+    if (!isLoggedIn() || prompts) return;
     async function poll() {
       if (document.hidden) return;
       try {
@@ -85,7 +90,7 @@ export default function TopBar(): React.ReactElement {
     poll();
     const id = setInterval(poll, 30_000);
     return () => clearInterval(id);
-  }, []);
+  }, [prompts]);
 
   return (
     <header className="sticky top-0 z-40 h-16 flex items-center justify-between px-container-padding bg-surface/80 backdrop-blur-xl border-b border-neutral-border">
@@ -108,6 +113,18 @@ export default function TopBar(): React.ReactElement {
         ))}
       </nav>
 
+      {prompts ? (
+        // The simple Prompts app: one big way to get help on any page.
+        <button
+          type="button"
+          data-tour="help"
+          onClick={showMeHow}
+          className="flex items-center gap-2 h-10 px-4 rounded-full border border-neutral-border bg-surface-container-lowest text-body font-medium text-on-surface cursor-pointer hover:bg-surface-container-high transition-colors"
+        >
+          <HelpCircle size={18} strokeWidth={1.9} />
+          Show me how
+        </button>
+      ) : (
       <div className="flex items-center gap-1">
         <button
           type="button"
@@ -130,6 +147,7 @@ export default function TopBar(): React.ReactElement {
           )}
         </Link>
       </div>
+      )}
     </header>
   );
 }
