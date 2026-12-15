@@ -108,7 +108,6 @@ def list_sends(limit: int = Query(default=20, ge=1, le=sends.MAX_LISTED), user: 
 @router.post("/sends/test")
 def send_test(user: dict = Depends(get_current_user)):
     """A harmless canned prompt, so the Connect page can check an agent picks things up."""
-    _require_editor(user)
     _limit(f"prompt-send:{user.get('sub')}", RATE_LIMIT_SEND_MAX, RATE_LIMIT_SEND_WINDOW,
            "That's a lot of sends in a minute. Try again shortly.")
     return {**_queue(user, None, sends.TEST_TITLE, sends.TEST_TEXT), "unfilled": []}
@@ -117,8 +116,8 @@ def send_test(user: dict = Depends(get_current_user)):
 @router.post("/{prompt_id}/send")
 def send_prompt(req: SendRequest, prompt_id: str = Path(..., max_length=64),
                 user: dict = Depends(get_current_user)):
-    """Fill in a prompt the caller can see and queue it for their connected agent (kept 24 hours)."""
-    _require_editor(user)
+    """Fill in a prompt the caller can see and queue it for their connected agent (kept 24 hours).
+    Viewers may too: it goes to their own inbox and changes nothing shared."""
     _limit(f"prompt-send:{user.get('sub')}", RATE_LIMIT_SEND_MAX, RATE_LIMIT_SEND_WINDOW,
            "That's a lot of sends in a minute. Try again shortly.")
     try:

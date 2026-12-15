@@ -22,7 +22,7 @@ import { Button } from "@/components/ui/Button"
 import { CopyLine } from "@/components/prompts/SendDialog"
 import { CARD, EYEBROW, FIELD, Label, PAGE_PAD, SegControl } from "@/components/prompts/ui"
 import {
-  createAgentToken, disconnect, listConnections, listSends, mcpUrl, sendTestToAgent, testOutcome, waitingSends,
+  createAgentToken, disconnect, forgetLiveConnection, listConnections, listSends, mcpUrl, sendTestToAgent, testOutcome, waitingSends,
   type Connection, type NewAgentToken,
 } from "@/lib/agentApi"
 import { getUser } from "@/lib/api"
@@ -198,6 +198,7 @@ export default function PromptsConnect() {
     if (confirmOff !== c.id) { setConfirmOff(c.id); return }
     try {
       await disconnect(c.id)
+      forgetLiveConnection()
       if (fresh?.id === c.id) setFresh(null)
       setConfirmOff(null)
       toast(`Disconnected ${c.name}. It can't use your prompts any more.`)

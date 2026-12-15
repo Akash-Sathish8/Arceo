@@ -9,17 +9,19 @@ import { useNavigate, useParams } from "react-router-dom"
 import { ArrowDown, Play, Plus, Trash2, X } from "lucide-react"
 import PageHeader from "@/components/shared/PageHeader"
 import ErrorState from "@/components/shared/ErrorState"
+import EmptyState from "@/components/shared/EmptyState"
 import { toast } from "@/components/shared/Toast"
 import { Button } from "@/components/ui/Button"
 import Warnings from "@/components/prompts/Warnings"
 import { CARD, EYEBROW, FIELD, Label, PAGE_PAD, SegControl, TD, TH } from "@/components/prompts/ui"
 import {
-  BASIS_LABEL, blankName, createWorkflow, deleteWorkflow, formatRunCost, getPrompt, getWorkflow, listPrompts, modelName, publishWorkflow,
+  BASIS_LABEL, blankName, createWorkflow, deleteWorkflow, unpublishWorkflow, formatRunCost, getPrompt, getWorkflow, listPrompts, modelName, publishWorkflow,
   runWorkflow, scoreWorkflow, tokensToWords, updateWorkflow, wordsToTokens,
   type DangerSummary, type Prompt, type PromptListItem, type PromptWorkflow, type StepSource, type WorkflowRunResult, type WorkflowScore,
   type WorkflowSpec,
 } from "@/lib/promptsApi"
 import { variablesIn } from "@/lib/promptFormat"
+import { getUser } from "@/lib/api"
 
 /** Drop step i; later steps that read its output lose that wire, and wires to
  *  steps after it shift down by one so they still point at the same prompt. */
@@ -103,10 +105,14 @@ export default function PromptWorkflowBuilder() {
   const [wf, setWf] = useState<PromptWorkflow | null>(null)
   const [library, setLibrary] = useState<PromptListItem[]>([])
   const [bodies, setBodies] = useState<Record<string, Prompt>>({})
+  // Steps whose prompt couldn't be opened (deleted, or someone's private draft).
+  const [missing, setMissing] = useState<Record<string, true>>({})
+  const [confirmDelete, setConfirmDelete] = useState(false)
   const [score, setScore] = useState<WorkflowScore | null>(null)
   const [scoreError, setScoreError] = useState<string | null>(null)
   const [loadError, setLoadError] = useState<string | null>(null)
-  const [visibility, setVisibility] = useState<"public" | "org">("public")
+  // Sharing goes to the team unless the person picks Everyone.
+  const [visibility, setVisibility] = useState<"public" | "org">("org")
 
   useEffect(() => { listPrompts("all").then((r) => setLibrary(r.prompts)).catch(() => {}) }, [])
   useEffect(() => {
@@ -119,11 +125,17 @@ export default function PromptWorkflowBuilder() {
   // Fetch each step's prompt once, for its variables.
   useEffect(() => {
     for (const s of spec.steps) {
-      if (!bodies[s.prompt_id]) getPrompt(s.prompt_id).then((p) => setBodies((b) => ({ ...b, [p.id]: p }))).catch(() => {})
+      if (!bodies[s.prompt_id] && !missing[s.prompt_id]) {
+        getPrompt(s.prompt_id)
+          .then((p) => setBodies((b) => ({ ...b, [p.id]: p })))
+          .catch(() => setMissing((m) => ({ ...m, [s.prompt_id]: true })))
+      }
     }
-  }, [spec.steps, bodies])
+  }, [spec.steps, bodies, missing])
 
-  const owned = isNew || !!wf?.owned
+  // Viewers can open and run nothing here that changes things.
+  const canWrite = (getUser()?.role ?? "") !== "viewer"
+  const owned = canWrite && (isNew || !!wf?.owned)
 
   useEffect(() => {
     if (!owned || spec.steps.length === 0) { setScore(null); return }
@@ -172,6 +184,15 @@ export default function PromptWorkflowBuilder() {
     reasons: score.danger.reasons.map((r) => ({ ...r, id: `${r.step}:${r.id}`, title: `Step ${r.step + 1}: ${r.title}` })),
   } : null, [score])
 
+  if (loadError && /not found/i.test(loadError)) {
+    return (
+      <div style={{ padding: PAGE_PAD }}>
+        <EmptyState title="This workflow isn't here"
+          body="It may have been deleted or made private, or the link is wrong."
+          action={<Button onClick={() => navigate("/prompt-workflows")}>Back to workflows</Button>} />
+      </div>
+    )
+  }
   if (loadError) return <div style={{ padding: PAGE_PAD }}><ErrorState message={loadError} /></div>
 
   const cheapest = score?.cost.models.find((m) => m.model_key === score.cost.cheapest_model)
@@ -185,7 +206,12 @@ export default function PromptWorkflowBuilder() {
         actions={owned ? (
           <>
             {!isNew && <Button variant="ghost" size="sm" icon={<Trash2 size={14} />}
-              onClick={() => deleteWorkflow(workflowId!).then(() => { toast("Deleted"); navigate("/prompt-workflows") })}>Delete</Button>}
+              onClick={() => {
+                if (!confirmDelete) { setConfirmDelete(true); return }
+                deleteWorkflow(workflowId!)
+                  .then(() => { toast("Deleted"); navigate("/prompt-workflows") })
+                  .catch((e: Error) => toast(e.message, "error"))
+              }}>{confirmDelete ? "Click again to delete" : "Delete"}</Button>}
             <Button variant="secondary" onClick={() => void save()}>Save</Button>
           </>
         ) : undefined}
@@ -207,7 +233,7 @@ export default function PromptWorkflowBuilder() {
                 <div style={CARD}>
                   <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
                     <span style={EYEBROW}>Step {i + 1}</span>
-                    <span style={{ fontWeight: 600, flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{p?.title ?? "…"}</span>
+                    <span style={{ fontWeight: 600, flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{p?.title ?? (missing[s.prompt_id] ? "This step's prompt isn't available (deleted or private)" : "…")}</span>
                     {owned && <button type="button" aria-label="Remove step" style={{ border: 0, background: "transparent", cursor: "pointer", color: "var(--ink-400)" }}
                       onClick={() => setSpec((x) => removeStep(x, i))}><X size={14} /></button>}
                   </div>
@@ -307,12 +333,20 @@ export default function PromptWorkflowBuilder() {
               {owned && wf && <RunPanel wf={wf} spec={spec} />}
               {owned && wf && (
                 <div style={CARD}>
-                  <div style={{ ...EYEBROW, marginBottom: 10 }}>Share</div>
+                  <div style={{ ...EYEBROW, marginBottom: 10 }}>
+                    Share{wf.status === "published" ? ` · Shared with ${wf.visibility === "org" ? "your team" : "everyone"}` : " · Only you can see it"}
+                  </div>
                   <div style={{ display: "flex", gap: 10, flexWrap: "wrap", alignItems: "center" }}>
                     <SegControl options={[{ value: "public", label: "Everyone" }, { value: "org", label: "Just my team" }] as const} value={visibility} onChange={setVisibility} />
                     <Button onClick={() => publishWorkflow(wf.id, visibility).then((w) => { setWf(w); toast("Shared") }).catch((e: Error) => toast(e.message, "error"))}>
-                      Share
+                      {wf.status === "published" ? "Share the update" : "Share"}
                     </Button>
+                    {wf.status === "published" && (
+                      <Button variant="ghost" size="sm" onClick={() => unpublishWorkflow(wf.id).then((w) => {
+                        if (!w) { toast("No longer shared. Only the person who made it can see it now."); navigate("/prompt-workflows"); return }
+                        setWf(w); toast("No longer shared")
+                      }).catch((e: Error) => toast(e.message, "error"))}>Stop sharing</Button>
+                    )}
                   </div>
                 </div>
               )}

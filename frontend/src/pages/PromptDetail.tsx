@@ -16,12 +16,13 @@ import { useNavigate, useParams, useSearchParams } from "react-router-dom"
 import { Copy, GitFork, Link2, Pencil, Plus, Send, Trash2, X } from "lucide-react"
 import PageHeader from "@/components/shared/PageHeader"
 import ErrorState from "@/components/shared/ErrorState"
+import EmptyState from "@/components/shared/EmptyState"
 import { toast } from "@/components/shared/Toast"
 import { Button } from "@/components/ui/Button"
 import { CostPanel } from "@/components/prompts/ScorePanels"
 import Warnings from "@/components/prompts/Warnings"
 import SendDialog, { BlankFields } from "@/components/prompts/SendDialog"
-import SendButton from "@/components/prompts/SendButton"
+import SendButton, { forgetPrompt } from "@/components/prompts/SendButton"
 import SimilarPrompts from "@/components/prompts/SimilarPrompts"
 import DuplicateCheck, { useDuplicateSaveGuard } from "@/components/prompts/DuplicateCheck"
 import PromptText from "@/components/prompts/PromptText"
@@ -32,6 +33,7 @@ import {
   type CostSummary, type DangerSummary, type FixResult, type Prompt, type PromptDraft, type VariableSpec,
 } from "@/lib/promptsApi"
 import { shareUrl } from "@/lib/shareUrl"
+import { getUser } from "@/lib/api"
 import { CATEGORIES, variablesIn } from "@/lib/promptFormat"
 import { needsDuplicateCheckOnSave, sendableDraft, toDraft, withServerDismissed } from "@/lib/promptDraft"
 import type { MatchDraft } from "@/lib/similarApi"
@@ -152,7 +154,9 @@ function ShareCard({ prompt, onShare, onUnshare, blocked }: {
   onUnshare: () => void
   blocked: boolean
 }) {
-  const [visibility, setVisibility] = useState<"public" | "org">(prompt?.visibility === "org" ? "org" : "public")
+  // A first share goes to the team unless the person picks Everyone: the safer default.
+  const [visibility, setVisibility] = useState<"public" | "org">(
+    prompt?.status === "published" && prompt.visibility === "public" ? "public" : "org")
   const link = prompt?.status === "published" && prompt.visibility === "public" ? shareUrl("p", prompt.id) : null
   return (
     <div style={CARD}>
@@ -213,19 +217,35 @@ export default function PromptDetail() {
   const bodyRef = useRef<HTMLTextAreaElement>(null)
   const guard = useDuplicateSaveGuard()
 
+  // `live` drops an answer for a prompt the person has already left, so a slow
+  // reply for A can't fill the page for B (and a Save there can't overwrite B).
   const load = useCallback(() => {
+    setConfirmDelete(false)
     if (isNew) { setPrompt(null); return }
+    let live = true
     setPrompt(null)
     getPrompt(promptId!)
-      .then((p) => { setPrompt(p); setDraft(toDraft(p)); setLoadError(null); setValues({}); dirty.current = false })
-      .catch((e: Error) => setLoadError(e.message))
+      .then((p) => { if (!live) return; setPrompt(p); setDraft(toDraft(p)); setLoadError(null); setValues({}); dirty.current = false })
+      .catch((e: Error) => { if (live) setLoadError(e.message) })
+    return () => { live = false }
   }, [isNew, promptId])
 
   useEffect(load, [load])
 
+  // Viewers can read, fill in and send prompts, but not add, change or share them.
+  const canWrite = (getUser()?.role ?? "") !== "viewer"
   const owned = isNew || !!prompt?.owned
+  const mayEdit = owned && canWrite
   // Owners open on the read view too; Edit (or ?edit=1) shows the form.
-  const editing = isNew || (owned && search.get("edit") === "1")
+  const editing = canWrite && (isNew || (owned && search.get("edit") === "1"))
+
+  // Leaving the browser tab with unsaved edits asks first.
+  useEffect(() => {
+    if (!editing) return
+    const warn = (e: BeforeUnloadEvent) => { if (dirty.current) { e.preventDefault(); e.returnValue = "" } }
+    window.addEventListener("beforeunload", warn)
+    return () => window.removeEventListener("beforeunload", warn)
+  }, [editing])
   const names = useMemo(() => variablesIn(draft.body), [draft.body])
 
   function setEditing(on: boolean) {
@@ -273,6 +293,7 @@ export default function PromptDetail() {
       const vars = Object.fromEntries(Object.entries(draft.variables).filter(([k]) => names.includes(k)))
       const body = { ...draft, variables: vars }
       const p = isNew ? await createPrompt(body) : await updatePrompt(promptId!, body)
+      forgetPrompt(p.id)
       dirty.current = false
       setPrompt(p); setDraft(toDraft(p)); setExampleTip(false); setPreFix(null)
       if (isNew) navigate(`/prompts/${p.id}`, { replace: true })
@@ -292,6 +313,7 @@ export default function PromptDetail() {
     if (!saved) return
     try {
       const p = await publishPrompt(saved.id, visibility)
+      forgetPrompt(saved.id)
       setPrompt(p); setDraft(toDraft(p))
       toast(visibility === "public" ? "Shared. Anyone with Arceo can find and use it." : "Shared with your team")
     } catch (e) {
@@ -311,13 +333,17 @@ export default function PromptDetail() {
     setPreFix(null)
   }
 
+  // A saved prompt with no unsaved edits is marked on the server first (it may
+  // refuse: some risks can't be dismissed), and only then on the page. While
+  // editing, the mark rides along with the next Save, like every other change.
   async function onDismiss(reasonId: string, dismissed: boolean) {
     const next = dismissed ? [...new Set([...draft.dismissed, reasonId])] : draft.dismissed.filter((d) => d !== reasonId)
-    set({ dismissed: next })
-    if (prompt?.owned) {
+    if (prompt?.owned && !dirty.current) {
       const p = await dismissReason(prompt.id, reasonId, dismissed)
-      setPrompt(p)
+      setPrompt(p); setDraft(toDraft(p))
+      return
     }
+    set({ dismissed: next })
   }
 
   // Insert a {{blank}} at the cursor with its name selected, so the person
@@ -347,11 +373,29 @@ export default function PromptDetail() {
 
   async function onDelete() {
     if (!confirmDelete) { setConfirmDelete(true); return }
-    try { await deletePrompt(prompt!.id); toast("Deleted"); navigate("/prompts") }
+    try { await deletePrompt(prompt!.id); forgetPrompt(prompt!.id); toast("Deleted"); navigate("/prompts") }
     catch (e) { toast((e as Error).message, "error") }
   }
 
+  async function onUnshare() {
+    try {
+      const p = await unpublishPrompt(prompt!.id)
+      forgetPrompt(prompt!.id)
+      if (!p) {
+        // It went back to being its author's private draft, which only they can open.
+        toast("No longer shared. Only the person who wrote it can see it now.")
+        navigate("/prompts")
+        return
+      }
+      setPrompt(p); setDraft(toDraft(p))
+      toast("No longer shared")
+    } catch (e) {
+      toast((e as Error).message, "error")
+    }
+  }
+
   function cancelEdit() {
+    if (dirty.current && !window.confirm("Throw away your changes?")) return
     if (prompt) setDraft(toDraft(prompt))
     dirty.current = false
     setPreFix(null)
@@ -359,7 +403,27 @@ export default function PromptDetail() {
   }
 
   if (loadError) {
+    // A prompt that's gone (deleted, unshared, or someone's private draft) gets a way
+    // back, not a "Try again" that can never work.
+    if (/not found/i.test(loadError)) {
+      return (
+        <div style={{ padding: PAGE_PAD }}>
+          <EmptyState title="This prompt isn't here"
+            body="It may have been deleted or made private, or the link is wrong."
+            action={<Button onClick={() => navigate("/prompts")}>Back to prompts</Button>} />
+        </div>
+      )
+    }
     return <div style={{ padding: PAGE_PAD }}><ErrorState message={loadError} onRetry={load} /></div>
+  }
+  if (isNew && !canWrite) {
+    return (
+      <div style={{ padding: PAGE_PAD }}>
+        <EmptyState title="You can use prompts, not add them"
+          body="Your account can find, fill in and send prompts. Ask an admin on your team if you'd like to add your own."
+          action={<Button onClick={() => navigate("/prompts")}>Back to prompts</Button>} />
+      </div>
+    )
   }
   if (!isNew && !prompt) {
     return <div style={{ padding: PAGE_PAD }} aria-busy="true"><div className="skeleton" style={{ height: 30, width: 260 }} /></div>
@@ -390,16 +454,16 @@ export default function PromptDetail() {
           byline={!owned && prompt.author_id ? { to: `/creators/${prompt.author_id}`, label: `More from ${prompt.author_name ?? "this creator"}` } : undefined}
           actions={(
             <>
-              {owned ? (
+              {mayEdit ? (
                 <>
                   <Button variant="ghost" size="sm" icon={<Trash2 size={14} />} onClick={onDelete}>
                     {confirmDelete ? "Click again to delete" : "Delete"}
                   </Button>
                   <Button variant="secondary" icon={<Pencil size={14} />} onClick={() => setEditing(true)}>Edit</Button>
                 </>
-              ) : (
+              ) : canWrite ? (
                 <Button variant="secondary" icon={<GitFork size={14} />} onClick={onFork}>Save a copy</Button>
-              )}
+              ) : null}
               <Button icon={<Send size={14} />} onClick={() => setSending(true)}>Send to…</Button>
             </>
           )}
@@ -413,7 +477,7 @@ export default function PromptDetail() {
 
         <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 420px), 1fr))", gap: 16, alignItems: "start" }}>
           <div style={{ display: "flex", flexDirection: "column", gap: 16, minWidth: 0 }}>
-            <Warnings prompt={prompt} compact={!owned} editable={owned}
+            <Warnings prompt={prompt} compact={!owned} editable={mayEdit}
               onChanged={(p) => { setPrompt(p); setDraft((d) => withServerDismissed(d, p)) }} />
             <div style={CARD}>
               <div style={{ ...EYEBROW, marginBottom: 10 }}>The prompt</div>
@@ -435,9 +499,8 @@ export default function PromptDetail() {
           </div>
           <div style={{ display: "flex", flexDirection: "column", gap: 16, minWidth: 0 }}>
             <CostPanel cost={cost} runsPerDay={prompt.runs_per_day} preferredModel={prompt.model} />
-            {owned && (
-              <ShareCard prompt={prompt} blocked={blocked} onShare={(v) => void share(v)}
-                onUnshare={() => unpublishPrompt(prompt.id).then((p) => { setPrompt(p); toast("No longer shared") })} />
+            {mayEdit && (
+              <ShareCard prompt={prompt} blocked={blocked} onShare={(v) => void share(v)} onUnshare={() => void onUnshare()} />
             )}
           </div>
         </div>
@@ -459,7 +522,11 @@ export default function PromptDetail() {
         title={isNew ? "New prompt" : `Edit “${prompt?.title ?? ""}”`}
         description={isNew
           ? "Paste or write what you ask an AI to do. We'll tell you if it's already in the library. Only you can see it until you share it."
-          : "The cost updates as you type. Only you can see your changes until you share them."}
+          : prompt?.status === "published"
+            ? (prompt.visibility === "org"
+              ? "The cost updates as you type. Your team sees your changes when you save."
+              : "The cost updates as you type. Your team sees your changes when you save; everyone else when you share the update.")
+            : "The cost updates as you type. Only you can see it until you share it."}
         actions={(
           <>
             {!isNew && <Button variant="ghost" size="sm" icon={<X size={14} />} onClick={cancelEdit}>Cancel</Button>}
@@ -571,8 +638,7 @@ export default function PromptDetail() {
             </div>
           )}
           {!isNew && (
-            <ShareCard prompt={prompt} blocked={blocked} onShare={(v) => void share(v)}
-              onUnshare={() => unpublishPrompt(prompt!.id).then((p) => { setPrompt(p); toast("No longer shared") })} />
+            <ShareCard prompt={prompt} blocked={blocked} onShare={(v) => void share(v)} onUnshare={() => void onUnshare()} />
           )}
         </div>
       </div>

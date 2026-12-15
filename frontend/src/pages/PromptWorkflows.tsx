@@ -3,6 +3,7 @@
  * thing costs each time. (Agent workflows live at /workflows.)
  */
 
+import { getUser } from "@/lib/api"
 import { useEffect, useState } from "react"
 import { useNavigate } from "react-router-dom"
 import { Layers, Plus } from "lucide-react"
@@ -18,6 +19,7 @@ import { importantWarnings } from "@/lib/promptFormat"
 const SCOPES = [{ value: "all", label: "All" }, { value: "mine", label: "Mine" }, { value: "public", label: "Community" }] as const
 
 export default function PromptWorkflows() {
+  const canWrite = (getUser()?.role ?? "") !== "viewer"
   const navigate = useNavigate()
   const [scope, setScope] = useState<"all" | "mine" | "public">("all")
   const [items, setItems] = useState<PromptWorkflow[] | null>(null)
@@ -33,7 +35,7 @@ export default function PromptWorkflows() {
       <PageHeader
         title="Multi-step prompts"
         description="Link prompts into steps, like sum up an email and then draft a reply. See what the whole thing costs each time."
-        actions={<Button icon={<Plus size={14} />} onClick={() => navigate("/prompt-workflows/new")}>New workflow</Button>}
+        actions={canWrite ? <Button icon={<Plus size={14} />} onClick={() => navigate("/prompt-workflows/new")}>New workflow</Button> : undefined}
       />
       <div style={{ marginBottom: 18 }}><SegControl options={SCOPES} value={scope} onChange={setScope} /></div>
       {error ? <ErrorState message={error} /> : items === null ? (
@@ -41,7 +43,7 @@ export default function PromptWorkflows() {
       ) : items.length === 0 ? (
         <EmptyState icon={<Layers size={22} />} title="No workflows yet"
           body="Link two prompts, like sum up an email and then draft the reply, to see what they cost together."
-          action={<Button onClick={() => navigate("/prompt-workflows/new")}>New workflow</Button>} />
+          action={canWrite ? <Button onClick={() => navigate("/prompt-workflows/new")}>New workflow</Button> : undefined} />
       ) : (
         <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(min(100%, 280px), 1fr))", gap: 12 }}>
           {items.map((w) => {

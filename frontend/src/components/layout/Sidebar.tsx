@@ -192,6 +192,7 @@ export default function Sidebar({ drawer = false }: { drawer?: boolean }): React
                 // /prompts/connect is its own item: don't also light up Library there.
                 className={({ isActive }) => linkClass({ isActive: isActive && !(item.id === "prompts" && pathname.startsWith("/prompts/connect")) })}
                 title={collapsed ? item.label : undefined}
+                data-tour={item.id === "prompt-connect" ? "connect" : undefined}
               >
                 <span className={`relative flex ${collapsed ? "" : "mr-3"}`}>
                   <item.Icon size={20} strokeWidth={1.7} />

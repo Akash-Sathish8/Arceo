@@ -61,7 +61,8 @@ def _get(conn, wf_id: str, org_id: Optional[str]) -> Optional[dict]:
     row = conn.execute("SELECT * FROM prompt_workflows WHERE id = %s", (wf_id,)).fetchone()
     if not row:
         return None
-    owned = bool(org_id) and row["org_id"] == org_id
+    # Like prompts: an unshared workflow is its author's alone, even inside the team.
+    owned = bool(org_id) and row["org_id"] == org_id and store.can_see_draft(row)
     if not owned and not (row["visibility"] == "public" and row["status"] == "published"):
         return None
     row = dict(row)
@@ -85,9 +86,10 @@ def score(spec: WorkflowSpec, user: dict = Depends(get_current_user)):
 
 @router.get("")
 def list_workflows(scope: Literal["all", "mine", "public"] = "all", user: dict = Depends(get_current_user)):
-    where = {"mine": "org_id = %s", "public": store.PUBLIC_PRED,
-             "all": f"(org_id = %s OR ({store.PUBLIC_PRED}))"}[scope]
-    args = () if scope == "public" else (_org(user),)
+    drafts, dargs = store.draft_rule(alias="")
+    where = {"mine": f"(org_id = %s AND {drafts})", "public": store.PUBLIC_PRED,
+             "all": f"((org_id = %s AND {drafts}) OR ({store.PUBLIC_PRED}))"}[scope]
+    args = () if scope == "public" else (_org(user), *dargs)
     with get_db() as conn:
         rows = conn.execute(
             f"SELECT id, org_id, author_name, title, description, visibility, status, cost_summary, danger_summary, "
@@ -151,8 +153,10 @@ def update_workflow(wf_id: str, req: WorkflowWrite, user: dict = Depends(get_cur
 def delete_workflow(wf_id: str, user: dict = Depends(get_current_user)):
     _require_editor(user)
     with get_db() as conn:
-        cur = conn.execute("DELETE FROM prompt_workflows WHERE id = %s AND org_id = %s", (wf_id, _org(user)))
-    if not cur.rowcount:
+        wf = _get(conn, wf_id, _org(user))
+        cur = conn.execute("DELETE FROM prompt_workflows WHERE id = %s AND org_id = %s", (wf_id, _org(user))) \
+            if wf and wf["owned"] else None
+    if not cur or not cur.rowcount:
         raise HTTPException(status_code=404, detail="Workflow not found")
     return {"deleted": wf_id}
 
@@ -169,6 +173,12 @@ def publish_workflow(wf_id: str, req: WorkflowPublish, user: dict = Depends(get_
     spec = _spec_of(wf)
     if not spec.steps:
         raise HTTPException(status_code=400, detail="Add at least one step before publishing.")
+    for i, s in enumerate(spec.steps):
+        # Sharing a workflow mustn't show a step that is still someone's private draft.
+        p = store.get_prompt(s.prompt_id, _org(user))
+        if not p or p.get("status") != "published":
+            raise HTTPException(status_code=409, detail=(
+                f"Step {i + 1}'s prompt is still private. Share it first, then share the workflow."))
     if req.visibility == "public":
         for i, s in enumerate(spec.steps):
             p = store.get_prompt(s.prompt_id, None)
@@ -183,6 +193,19 @@ def publish_workflow(wf_id: str, req: WorkflowPublish, user: dict = Depends(get_
             (req.visibility, store.dumps(scored["cost"]), store.dumps(scored["danger"]), store.now(),
              wf_id, _org(user)),
         )
+        return _get(conn, wf_id, _org(user))
+
+
+@router.post("/{wf_id}/unpublish")
+def unpublish_workflow(wf_id: str, user: dict = Depends(get_current_user)):
+    """Stop sharing: back to a draft only its author sees."""
+    _require_editor(user)
+    with get_db() as conn:
+        wf = _get(conn, wf_id, _org(user))
+        if not wf or not wf["owned"]:
+            raise HTTPException(status_code=404, detail="Workflow not found")
+        conn.execute("UPDATE prompt_workflows SET status = 'draft', updated_at = %s WHERE id = %s AND org_id = %s",
+                     (store.now(), wf_id, _org(user)))
         return _get(conn, wf_id, _org(user))
 
 

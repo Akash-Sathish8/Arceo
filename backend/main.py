@@ -128,21 +128,25 @@ async def _tenant_context(request: Request, call_next):
     org = "system"
     user_id = None
     try:
+        # A signed-in person's token always decides who they are, even when an
+        # X-API-Key header rides along: endpoints authenticate the Authorization
+        # header, so the org and person here must come from the same place (an
+        # unchecked extra header once left the person unset, which reads as
+        # "system work" and showed teammates' private drafts).
+        auth = request.headers.get("Authorization", "")
         key = request.headers.get("X-API-Key", "")
-        if key:
+        # An Arceo Prompts connection key ("ap_...") or app sign-in ("ao_...") is not a
+        # JWT: the MCP endpoint checks it and sets the org itself, so it isn't a
+        # resolution failure.
+        if auth.lower().startswith("bearer ") and not auth[7:].strip().startswith(("ap_", "ao_")):
+            from auth import verify_token
+            payload = verify_token(auth[7:])
+            org = payload.get("org_id") or "system"
+            user_id = payload.get("sub") or None
+        elif key:
             row = verify_api_key(request)
             if row:
                 org = row.get("org_id") or "system"
-        else:
-            auth = request.headers.get("Authorization", "")
-            # An Arceo Prompts connection key ("ap_...") or app sign-in ("ao_...") is not a
-            # JWT: the MCP endpoint checks it and sets the org itself, so it isn't a
-            # resolution failure.
-            if auth.lower().startswith("bearer ") and not auth[7:].strip().startswith(("ap_", "ao_")):
-                from auth import verify_token
-                payload = verify_token(auth[7:])
-                org = payload.get("org_id") or "system"
-                user_id = payload.get("sub") or None
     except Exception as e:
         # LOW-014 (second half): this used to swallow the failure silently, so a
         # request whose credential could not be resolved ran with FULL RLS access
@@ -186,7 +190,11 @@ _RBAC_SELF_SERVICE = ((("DELETE",), re.compile(r"^/api/prompts/agent-tokens/[^/]
                       # Connecting your own AI app, and turning off your own connection
                       # (an admin may turn off anyone's: prompts/oauth_router checks).
                       (("POST",), re.compile(r"^/api/oauth/requests/[^/]+/decision$")),
-                      (("DELETE",), re.compile(r"^/api/prompts/connections/[^/]+$")))
+                      (("DELETE",), re.compile(r"^/api/prompts/connections/[^/]+$")),
+                      # Using a prompt changes nothing shared: viewers may count a use and send
+                      # a prompt (or a test) to their own AI app. The endpoints check visibility.
+                      (("POST",), re.compile(r"^/api/prompts/[^/]+/(use|send)$")),
+                      (("POST",), re.compile(r"^/api/prompts/sends/test$")))
 
 
 def _rbac_self_service(method: str, path: str) -> bool:

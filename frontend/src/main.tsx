@@ -27,6 +27,7 @@ import PromptLibrary from '@/pages/PromptLibrary'
 import PromptDetail from '@/pages/PromptDetail'
 import PromptsConnect from '@/pages/PromptsConnect'
 import ConnectAllow from '@/pages/ConnectAllow'
+import { rememberAfterLogin } from '@/lib/afterLogin'
 import PublicPrompt from '@/pages/PublicPrompt'
 import PromptWorkflows from '@/pages/PromptWorkflows'
 import PromptWorkflowBuilder from '@/pages/PromptWorkflowBuilder'
@@ -46,8 +47,12 @@ const queryClient = new QueryClient({
 
 function ProtectedRoute({ children }: { children: React.ReactNode }) {
   if (!isLoggedIn()) {
-    let prompts = false
-    try { prompts = localStorage.getItem('arceo.workspace') === 'prompts' } catch { /* ignore */ }
+    // A link into Prompts signs in on the Prompts page and comes back to it afterwards.
+    const here = window.location.pathname + window.location.search
+    const forPrompts = /^\/prompt(s|-workflows|-compare)(\/|$|\?)/.test(here)
+    if (forPrompts) rememberAfterLogin(here)
+    let prompts = forPrompts
+    try { prompts ||= localStorage.getItem('arceo.workspace') === 'prompts' } catch { /* ignore */ }
     return <Navigate to={prompts ? '/login?for=prompts' : '/login'} replace />
   }
   return <>{children}</>
