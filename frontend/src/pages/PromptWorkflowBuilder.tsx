@@ -50,7 +50,7 @@ function RunPanel({ wf, spec }: { wf: PromptWorkflow; spec: WorkflowSpec }) {
 
   async function run() {
     setBusy(true)
-    try { setResult(await runWorkflow(wf.id, inputs, model)); toast("Done. Every step ran.") }
+    try { setResult(await runWorkflow(wf.id, inputs, model)); toast("Done") }
     catch (e) { toast((e as Error).message, "error") }
     finally { setBusy(false) }
   }
@@ -171,7 +171,7 @@ export default function PromptWorkflowBuilder() {
   const srcValue = (src?: StepSource) => !src ? "" : src.from === "step" ? `step:${src.step}` : `input:${src.name}`
 
   async function save() {
-    if (!title.trim()) { toast("Give the workflow a title.", "error"); return }
+    if (!title.trim()) { toast("Add a title.", "error"); return }
     try {
       const body = { ...spec, title, description: "" }
       const w = isNew ? await createWorkflow(body) : await updateWorkflow(workflowId!, body)
@@ -189,8 +189,8 @@ export default function PromptWorkflowBuilder() {
   if (loadError && /not found/i.test(loadError)) {
     return (
       <div style={{ padding: PAGE_PAD }}>
-        <EmptyState title="This workflow isn't here"
-          body="It may have been deleted or made private, or the link is wrong."
+        <EmptyState title="Workflow not found"
+          body="Deleted, private, or a bad link."
           action={<Button onClick={() => navigate("/prompt-workflows")}>Back to workflows</Button>} />
       </div>
     )
@@ -204,7 +204,7 @@ export default function PromptWorkflowBuilder() {
       <PageHeader
         back={{ to: "/prompt-workflows", label: "Prompt workflows" }}
         title={isNew ? "New workflow" : title}
-        description={owned ? "Link prompts into steps. Each blank gets something you paste in, or the answer from an earlier step." : `By ${wf?.author_name ?? "a creator"}`}
+        description={owned ? "Each blank takes pasted text or an earlier answer." : `By ${wf?.author_name ?? "a creator"}`}
         actions={owned ? (
           <>
             {!isNew && <Button variant="ghost" size="sm" icon={<Trash2 size={14} />}
@@ -213,7 +213,7 @@ export default function PromptWorkflowBuilder() {
                 deleteWorkflow(workflowId!)
                   .then(() => { toast("Deleted"); navigate("/prompt-workflows") })
                   .catch((e: Error) => toast(e.message, "error"))
-              }}>{confirmDelete ? "Click again to delete" : "Delete"}</Button>}
+              }}>{confirmDelete ? "Confirm delete" : "Delete"}</Button>}
             <Button variant="secondary" onClick={() => void save()}>Save</Button>
           </>
         ) : undefined}
@@ -235,7 +235,7 @@ export default function PromptWorkflowBuilder() {
                 <div style={CARD}>
                   <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
                     <span style={EYEBROW}>Step {i + 1}</span>
-                    <span style={{ fontWeight: 600, flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{p?.title ?? (missing[s.prompt_id] ? "This step's prompt isn't available (deleted or private)" : "…")}</span>
+                    <span style={{ fontWeight: 600, flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{p?.title ?? (missing[s.prompt_id] ? "Prompt unavailable" : "…")}</span>
                     {owned && <button type="button" aria-label="Remove step" style={{ border: 0, background: "transparent", cursor: "pointer", color: "var(--ink-400)" }}
                       onClick={() => setSpec((x) => removeStep(x, i))}><X size={14} /></button>}
                   </div>
@@ -249,7 +249,7 @@ export default function PromptWorkflowBuilder() {
                             <td style={TD}>
                               <select aria-label={`Source for ${v}`} style={FIELD} disabled={!owned} value={srcValue(s.input_map[v])}
                                 onChange={(e) => mapVar(i, v, e.target.value)}>
-                                <option value="">Its own example text</option>
+                                <option value="">Example text</option>
                                 {spec.inputs.map((inp) => <option key={inp.name} value={`input:${inp.name}`}>The {inp.name.replace(/_/g, " ")} you paste in</option>)}
                                 {!spec.inputs.some((inp) => inp.name === v) && <option value={`input:${v}`}>Something you paste in ({v.replace(/_/g, " ")})</option>}
                                 {spec.steps.slice(0, i).map((_, k) => <option key={k} value={`step:${k}`}>Step {k + 1}'s result</option>)}
@@ -271,7 +271,7 @@ export default function PromptWorkflowBuilder() {
                 <option value="">Choose a prompt…</option>
                 {library.map((p) => <option key={p.id} value={p.id}>{p.title}{p.owned ? "" : ` (by ${p.author_name ?? "community"})`}</option>)}
               </select>
-              {library.length === 0 && <p style={{ fontSize: "var(--fs-small)", color: "var(--ink-500)", marginTop: 6 }}>Save a prompt first, then add it here.</p>}
+              {library.length === 0 && <p style={{ fontSize: "var(--fs-small)", color: "var(--ink-500)", marginTop: 6 }}>Save a prompt first.</p>}
             </div>
           )}
           {spec.inputs.length > 0 && owned && (
@@ -283,7 +283,7 @@ export default function PromptWorkflowBuilder() {
                   <select aria-label={`Source of ${inp.name}`} style={{ ...FIELD, width: 170 }}
                     value={inp.untrusted == null ? "auto" : inp.untrusted ? "untrusted" : "trusted"}
                     onChange={(e) => setSpec((s) => ({ ...s, inputs: s.inputs.map((x, j) => j === i ? { ...x, untrusted: e.target.value === "auto" ? undefined : e.target.value === "untrusted" } : x) }))}>
-                    <option value="auto">Guess for me</option><option value="untrusted">Someone else (emails, web pages, customers)</option><option value="trusted">Me</option>
+                    <option value="auto">Guess</option><option value="untrusted">Someone else</option><option value="trusted">Me</option>
                   </select>
                   <input aria-label={`About how many words ${inp.name.replace(/_/g, " ")} usually is`} type="number" min={0} placeholder="~words" style={{ ...FIELD, width: 100 }}
                     value={inp.expected_tokens != null ? tokensToWords(inp.expected_tokens) : ""}
@@ -308,7 +308,7 @@ export default function PromptWorkflowBuilder() {
               <Warnings danger={stepDanger as DangerSummary | null} compact />
               <div style={CARD}>
                 <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline" }}>
-                  <div style={EYEBROW}>Cost each time, all steps</div>
+                  <div style={EYEBROW}>Cost each time</div>
                   {cheapest && <span style={{ fontFamily: "var(--font-num)", fontWeight: 600 }}>{formatRunCost(cheapest.usd_per_run)} on {modelName(cheapest.model_key)}</span>}
                 </div>
                 <div style={{ overflowX: "auto", marginTop: 8 }}>
@@ -325,7 +325,7 @@ export default function PromptWorkflowBuilder() {
                                 <div style={{ fontSize: "var(--fs-micro)", color: "var(--ink-400)", fontFamily: "var(--font-sans)" }}>{BASIS_LABEL[m.is_floor ? "floor" : (m.basis ?? "heuristic")]}</div>
                               </td>
                             </>
-                          ) : <td style={{ ...TD, color: "var(--ink-400)" }}>Price not available yet</td>}
+                          ) : <td style={{ ...TD, color: "var(--ink-400)" }}>No price yet</td>}
                         </tr>
                       ))}
                     </tbody>
@@ -345,7 +345,7 @@ export default function PromptWorkflowBuilder() {
                     </Button>
                     {wf.status === "published" && (
                       <Button variant="ghost" size="sm" onClick={() => unpublishWorkflow(wf.id).then((w) => {
-                        if (!w) { toast("No longer shared. Only the person who made it can see it now."); navigate("/prompt-workflows"); return }
+                        if (!w) { toast("Unshared"); navigate("/prompt-workflows"); return }
                         setWf(w); toast("No longer shared")
                       }).catch((e: Error) => toast(e.message, "error"))}>Stop sharing</Button>
                     )}

@@ -11,11 +11,11 @@ export default function PromptWarnings({ warnings }: { warnings: Warning[] }) {
   return (
     <div
       role="note"
-      aria-label="Read this before you use it"
+      aria-label="Check this first"
       className={cn("rounded-lg border p-5", critical ? "border-critical-line bg-critical-bg" : "border-high-line bg-high-bg")}
     >
       <div className={cn("flex items-center gap-2 text-[15px] font-semibold", critical ? "text-critical" : "text-high")}>
-        <AlertTriangle className="size-4" /> Read this before you use it
+        <AlertTriangle className="size-4" /> Check this first
       </div>
       <ul className="mt-3 flex flex-col gap-3">
         {warnings.map((w) => (

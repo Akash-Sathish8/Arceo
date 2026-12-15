@@ -28,7 +28,7 @@ function day(iso: string) {
 }
 
 function copy(text: string, what = "Link copied") {
-  navigator.clipboard.writeText(text).then(() => toast(what), () => toast("Couldn't copy. Select the link and copy it.", "error"))
+  navigator.clipboard.writeText(text).then(() => toast(what), () => toast("Couldn't copy. Copy it by hand.", "error"))
 }
 
 /** A link shown once, ready to copy. */
@@ -87,15 +87,15 @@ export default function PromptsTeam() {
     setCommunity(on)
     const r = await setSharing(on).catch((e) => { setCommunity(!on); throw e })
     setCommunity(r.community)
-    toast(on ? "Your team can now share prompts outside the company."
-      : r.now_team_only ? `Sharing outside is off. ${r.now_team_only} shared ${r.now_team_only === 1 ? "item is" : "items are"} now team-only.` : "Sharing outside is off.")
+    toast(on ? "Outside sharing on"
+      : r.now_team_only ? `Outside sharing off. ${r.now_team_only} now team-only.` : "Outside sharing off")
   })
 
   if (me?.role !== "admin") {
     return (
       <div style={{ padding: PAGE_PAD }}>
         <SimpleHeader title="Your team" />
-        <ErrorState message="Only your company's admins can manage the team. Ask one of them for an invite link to share." />
+        <ErrorState message="Admins only. Ask one for an invite link." />
       </div>
     )
   }
@@ -105,46 +105,45 @@ export default function PromptsTeam() {
 
   return (
     <div style={{ padding: PAGE_PAD, maxWidth: 920 }}>
-      <SimpleHeader title="Your team" line="Invite people so they can use your team's prompts too." />
+      <SimpleHeader title="Your team" line="Invite people. Share prompts." />
       {error && <ErrorState message={error} onRetry={refresh} />}
 
       <section style={{ ...CARD, padding: "18px 20px", marginBottom: 16 }} data-tour="invite">
         <h2 style={H2}><Link2 size={16} /> Invite people</h2>
         <p style={P}>
-          Make a link and paste it into Slack or an email. Anyone with it can join your team and pick their own password.
-          It works for 7 days, for up to 25 people.
+          One link, up to 25 people, 7 days.
         </p>
         <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center", marginTop: 12 }}>
-          <label htmlFor="tm-role" style={{ fontSize: "var(--fs-small)", color: "var(--ink-700)" }}>They join as</label>
+          <label htmlFor="tm-role" style={{ fontSize: "var(--fs-small)", color: "var(--ink-700)" }}>Role</label>
           <select id="tm-role" value={role} onChange={(e) => setRole(e.target.value as LinkRole)} style={{ ...FIELD, width: "auto", minWidth: 220 }}>
-            <option value="editor">Editor: use, write and share prompts</option>
-            <option value="viewer">Viewer: find and use prompts</option>
+            <option value="editor">Editor: use, write, share</option>
+            <option value="viewer">Viewer: use only</option>
           </select>
-          <Button size="lg" loading={busy === "link"} onClick={makeLink}>Make an invite link</Button>
+          <Button size="lg" loading={busy === "link"} onClick={makeLink}>Get invite link</Button>
         </div>
-        {fresh && <FreshLink url={fresh} note="Copied. You won't see this link again here: make a new one any time." />}
+        {fresh && <FreshLink url={fresh} note="Copied. Shown once." />}
         {live.length > 0 && (
           <div style={{ marginTop: 16 }}>
-            <div style={EYEBROW}>Working links</div>
+            <div style={EYEBROW}>Active links</div>
             {live.map((l) => (
               <div key={l.id} style={ROW}>
                 <span style={{ flex: 1, minWidth: 0 }}>
                   {ROLE_LABEL[l.role]} link{l.created_by ? ` from ${l.created_by}` : ""}
                   <span style={{ color: "var(--ink-500)" }}> · {l.use_count} of {l.max_uses} used · until {day(l.expires_at)}</span>
                 </span>
-                <Button size="sm" variant="ghost" loading={busy === l.id} onClick={() => run(l.id, async () => { await revokeLink(l.id); toast("Link turned off"); refresh() })}>Turn off</Button>
+                <Button size="sm" variant="ghost" loading={busy === l.id} onClick={() => run(l.id, async () => { await revokeLink(l.id); toast("Link off"); refresh() })}>Turn off</Button>
               </div>
             ))}
           </div>
         )}
         {links && links.length > live.length && (
-          <p style={{ ...P, marginTop: 10 }}>{links.length - live.length} older {links.length - live.length === 1 ? "link no longer works" : "links no longer work"} ({[...new Set(links.filter((l) => l.state !== "active").map((l) => STATE_LABEL[l.state].toLowerCase()))].join(", ")}).</p>
+          <p style={{ ...P, marginTop: 10 }}>{links.length - live.length} inactive ({[...new Set(links.filter((l) => l.state !== "active").map((l) => STATE_LABEL[l.state].toLowerCase()))].join(", ")}).</p>
         )}
       </section>
 
       <section style={{ ...CARD, padding: "18px 20px", marginBottom: 16 }} data-tour="people">
         <h2 style={H2}><Users size={16} /> People {members && <span style={{ color: "var(--ink-400)", fontWeight: 400 }}>{active.length}</span>}</h2>
-        <p style={P}>Forgot a password? Make them a reset link: it works once, for a day.</p>
+        <p style={P}>Locked out? Send a reset link.</p>
         {members === null && !error && <div className="skeleton" style={{ height: 80, borderRadius: 8, marginTop: 12 }} />}
         {(members ?? []).map((m) => (
           <div key={m.id}>
@@ -169,7 +168,7 @@ export default function PromptsTeam() {
                 <>
                   <span style={{ fontSize: "var(--fs-small)", color: "var(--ink-700)" }}>Remove {m.name || m.email}?</span>
                   <Button size="sm" variant="destructive" loading={busy === `x${m.id}`} onClick={() => run(`x${m.id}`, async () => {
-                    await removeMember(m.id); setRemoving(null); toast("Removed. Their sessions and AI apps stop working."); refresh()
+                    await removeMember(m.id); setRemoving(null); toast("Removed"); refresh()
                   })}>Remove</Button>
                   <Button size="sm" variant="ghost" onClick={() => setRemoving(null)}>Cancel</Button>
                 </>
@@ -178,11 +177,11 @@ export default function PromptsTeam() {
                 <Button size="sm" variant="ghost" loading={busy === `u${m.id}`} onClick={() => run(`u${m.id}`, async () => { await restoreMember(m.id); toast("Added back"); refresh() })}>Add back</Button>
               )}
             </div>
-            {reset?.id === m.id && <FreshLink url={reset.url} note={`Copied. Send it to ${reset.email}. It works once, for 24 hours, and signs them out everywhere else.`} />}
+            {reset?.id === m.id && <FreshLink url={reset.url} note={`Copied. Send to ${reset.email}. One use, 24 hours.`} />}
           </div>
         ))}
         {members && active.length === 1 && (
-          <p style={{ ...P, marginTop: 10 }}>It's just you so far. Make an invite link above to bring your team in.</p>
+          <p style={{ ...P, marginTop: 10 }}>Just you so far.</p>
         )}
       </section>
 
@@ -191,7 +190,7 @@ export default function PromptsTeam() {
         <div style={{ marginTop: 14 }}>
       <div>
         <h2 style={H2}>Company name</h2>
-        <p style={P}>People see it when they open your invite links: "Join {savedName || "your company"} on Arceo Prompts".</p>
+        <p style={P}>Shown on invite links.</p>
         <form onSubmit={(e) => { e.preventDefault(); if (company?.trim()) void run("name", async () => { const r = await renameCompany(company); setCompany(r.name); setSavedName(r.name); toast("Saved") }) }}
           style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 12 }}>
           <input aria-label="Company name" value={company ?? ""} maxLength={80} onChange={(e) => setCompany(e.target.value)}
@@ -201,14 +200,13 @@ export default function PromptsTeam() {
       </div>
 
       <div style={{ marginTop: 20 }}>
-        <h2 style={H2}>Sharing outside your company</h2>
+        <h2 style={H2}>Outside sharing</h2>
         <label style={{ display: "flex", gap: 12, alignItems: "flex-start", marginTop: 8, cursor: "pointer" }}>
           <input type="checkbox" role="switch" checked={!!community} disabled={community === null}
             onChange={(e) => flip(e.target.checked)} style={{ width: 18, height: 18, marginTop: 2, accentColor: "var(--ink-900)", flexShrink: 0 }} />
           <span style={P}>
-            <span style={{ color: "var(--ink-900)", fontWeight: 500 }}>Let people share prompts with everyone, and see prompts other companies share.</span><br />
-            Off: prompts stay inside your company, and your library and AI apps only show your team's prompts.
-            Turning it off puts anything already shared outside back to team-only.
+            <span style={{ color: "var(--ink-900)", fontWeight: 500 }}>Share with other companies, and see theirs.</span><br />
+            Off: everything stays in your team.
           </span>
         </label>
       </div>

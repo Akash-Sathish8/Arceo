@@ -132,7 +132,7 @@ export function RiskScreen() {
 
           <div role="note" className="rounded-lg border border-high-line bg-high-bg p-4">
             <div className="flex items-center gap-1.5 text-[13px] font-semibold text-high">
-              <AlertTriangle className="size-3.5" /> Read this before you use it
+              <AlertTriangle className="size-3.5" /> Check this first
             </div>
             <div className="mt-2 text-[12.5px] font-semibold leading-snug text-ink">{PROMPT_WARNING.title}</div>
             <div className="mt-1 text-[12px] leading-snug text-ink-2">{PROMPT_WARNING.detail}</div>

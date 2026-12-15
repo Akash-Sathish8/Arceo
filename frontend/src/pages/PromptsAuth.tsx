@@ -34,7 +34,7 @@ export default function PromptsAuth() {
     e.preventDefault()
     setError(null)
     if (!email.trim() || !password) { setError("Enter your email and a password."); return }
-    if (mode === "signup" && password.length < 8) { setError("Use at least 8 characters for your password."); return }
+    if (mode === "signup" && password.length < 8) { setError("Password: 8+ characters."); return }
     setBusy(true)
     try {
       if (mode === "signup") {
@@ -56,7 +56,7 @@ export default function PromptsAuth() {
     } catch (err) {
       const msg = err instanceof Error ? err.message : ""
       setError(mode === "signin" && /expired|log in again/i.test(msg) ? "That email and password don't match."
-        : /already registered/i.test(msg) ? "That email already has an account. Sign in instead." : msg || "Something went wrong.")
+        : /already registered/i.test(msg) ? "Account exists. Sign in." : msg || "Something went wrong.")
     } finally {
       setBusy(false)
     }
@@ -70,17 +70,17 @@ export default function PromptsAuth() {
           <span style={{ fontSize: "var(--fs-small)", color: "var(--ink-400)", marginLeft: 4 }}>Prompts</span>
         </div>
         <h1 style={{ fontSize: "var(--fs-page)", fontWeight: 600, color: "var(--ink-900)", lineHeight: 1.25 }}>
-          {mode === "signup" ? "Your team's AI prompts, one click away" : "Welcome back"}
+          {mode === "signup" ? "Your team's AI prompts" : "Welcome back"}
         </h1>
         <p style={{ fontSize: "var(--fs-small)", color: "var(--ink-500)", marginTop: 8, lineHeight: 1.5 }}>
           {mode === "signup"
-            ? "Free to start. Save the prompts your team uses, give them your context, and send them to ChatGPT, Claude or any AI app."
-            : "Sign in to your prompt library."}
+            ? "Save once. Send anywhere. Free."
+            : "Sign in to your prompts."}
         </p>
         <p style={{ fontSize: "var(--fs-small)", color: "var(--ink-500)", marginTop: 8, lineHeight: 1.5 }}>
           {mode === "signup"
-            ? "Joining a team that already uses Arceo? Use the invite link your admin sent, so you land in their library."
-            : "Use the Arceo account your team invited you with. No account yet? Ask your admin for an invite link."}
+            ? "Joining a team? Use your invite link."
+            : "No account? Ask your admin for an invite."}
         </p>
         {error && (
           <div role="alert" style={{ display: "flex", gap: 8, alignItems: "flex-start", marginTop: 16, padding: "10px 12px", borderRadius: "var(--radius-md)", background: "var(--critical-bg)", color: "var(--critical)", fontSize: "var(--fs-small)" }}>

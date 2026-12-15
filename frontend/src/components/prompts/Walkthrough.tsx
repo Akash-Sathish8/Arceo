@@ -29,33 +29,33 @@ export interface WalkStep {
 
 export const WALKTHROUGHS: Record<WalkPage, WalkStep[]> = {
   library: [
-    { title: "Hi! These are your team's prompts", body: "A prompt is a message you give an AI like ChatGPT or Claude. Using one takes three steps. Let's look." },
-    { target: "search", missing: "skip", title: "Find one", body: "Type what you want to do, like “reply to a customer”." },
-    { target: "use", missing: "skip", title: "Open it", body: "Press Use. Then give it your context and send it to your AI." },
-    { target: "new-prompt", missing: "skip", title: "Add your own", body: "Something you ask the AI a lot? Save it here, so your team can use it too." },
-    { target: "get-started", missing: "skip", title: "Bring your team in", body: "Add prompts, invite your team and connect your AI. This list ticks itself off." },
-    { target: "help", missing: "center", title: "Stuck? Press Show me how", body: "It's always up here. It shows you around whichever page you're on." },
+    { title: "Your team's prompts", body: "Ready-made asks for your AI." },
+    { target: "search", missing: "skip", title: "Find one", body: "Search by task." },
+    { target: "use", missing: "skip", title: "Use it", body: "Add your context. Send." },
+    { target: "new-prompt", missing: "skip", title: "Add your own", body: "Save it once. Your team reuses it." },
+    { target: "get-started", missing: "skip", title: "Get set up", body: "Three steps. They tick off." },
+    { target: "help", missing: "center", title: "Stuck?", body: "Show me how replays this." },
   ],
   prompt: [
-    { target: "blanks", missing: "skip", title: "Step 1: give it your context", body: "Type your own details in each box. Like a name, or an email you got." },
-    { target: "send", missing: "skip", title: "Step 2: send it", body: "Press this and pick ChatGPT, Claude or Copy. The words go in for you." },
-    { target: "preview", missing: "skip", title: "Want to check it first?", body: "Open this to see the whole message the AI will get." },
-    { target: "owner", missing: "skip", title: "Change or share it", body: "Edit the words, share it with your team, or delete it." },
+    { target: "blanks", missing: "skip", title: "Add your context", body: "Fill each box." },
+    { target: "send", missing: "skip", title: "Send it", body: "Pick your AI. Done." },
+    { target: "preview", missing: "skip", title: "Check it first", body: "See the full message." },
+    { target: "owner", missing: "skip", title: "Edit or share", body: "Or delete it." },
   ],
   write: [
-    { target: "name", missing: "skip", title: "Step 1: give it a name", body: "Something short, so your team can find it. Like “Reply to an upset customer”." },
-    { target: "body", missing: "skip", title: "Step 2: tell the AI what to do", body: "Write it like a message to a helpful assistant. Paste one you already use." },
-    { target: "add-blank", missing: "skip", title: "Words that change each time?", body: "Press Add a blank. You'll fill it in each time you use the prompt, like a customer's name." },
-    { target: "save", missing: "skip", title: "Step 3: save it", body: "Only you can see it at first. Share it with your team when you're happy." },
+    { target: "name", missing: "skip", title: "Name it", body: "Short and findable." },
+    { target: "body", missing: "skip", title: "Write the ask", body: "Or paste one you use." },
+    { target: "add-blank", missing: "skip", title: "Add a blank", body: "For words that change each time." },
+    { target: "save", missing: "skip", title: "Save it", body: "Private until you share." },
   ],
   connect: [
-    { target: "address", missing: "skip", title: "Step 1: copy this", body: "It's your team's address. Your AI app needs it once." },
-    { target: "apps", missing: "skip", title: "Step 2: pick your app", body: "Then follow the three little steps. At the end, press Allow." },
-    { target: "try", missing: "skip", title: "Step 3: try it", body: "Ask your AI app for one of your team's prompts." },
+    { target: "address", missing: "skip", title: "Copy this", body: "Your team's address." },
+    { target: "apps", missing: "skip", title: "Pick your app", body: "Follow the steps. Press Allow." },
+    { target: "try", missing: "skip", title: "Try it", body: "Ask your AI for a prompt." },
   ],
   team: [
-    { target: "invite", missing: "skip", title: "Invite people", body: "Make a link and send it in Slack or email. They join and pick their own password." },
-    { target: "people", missing: "skip", title: "Your team", body: "Everyone who joined is here. Forgot a password? Make them a reset link." },
+    { target: "invite", missing: "skip", title: "Invite people", body: "Make a link. Send it." },
+    { target: "people", missing: "skip", title: "Your team", body: "Locked out? Send a reset link." },
   ],
 }
 

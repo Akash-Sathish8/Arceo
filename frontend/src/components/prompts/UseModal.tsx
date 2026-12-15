@@ -50,10 +50,10 @@ export default function UseModal({ promptId, title, body, variables, signedIn, o
   async function copy() {
     try {
       await navigator.clipboard.writeText(filled)
-      toast("Copied. Paste it into your AI tool.")
+      toast("Copied")
       count()
     } catch {
-      toast("Couldn't copy automatically. Select the text and copy it.", "error")
+      toast("Couldn't copy. Copy it by hand.", "error")
     }
   }
 
@@ -74,7 +74,7 @@ export default function UseModal({ promptId, title, body, variables, signedIn, o
           <button type="button" aria-label="Close" onClick={onClose} style={{ border: 0, background: "none", cursor: "pointer", color: "var(--ink-400)" }}><X size={18} /></button>
         </div>
         <p style={{ fontSize: "var(--fs-small)", color: "var(--ink-500)", marginTop: 4 }}>
-          Give it your context, then copy it or open it in your AI app. What you type stays on your computer.
+          Add your context. Copy or open it.
         </p>
         <div style={{ display: "flex", flexDirection: "column", gap: 12, marginTop: 14 }}>
           {names.map((n) => (
@@ -87,7 +87,7 @@ export default function UseModal({ promptId, title, body, variables, signedIn, o
             </div>
           ))}
         </div>
-        <div style={{ ...EYEBROW, marginTop: 16 }}>What the AI will get</div>
+        <div style={{ ...EYEBROW, marginTop: 16 }}>Preview</div>
         <pre style={{ whiteSpace: "pre-wrap", fontFamily: "var(--font-sans)", fontSize: "var(--fs-small)", lineHeight: 1.55, background: "var(--paper-2)", padding: 12, borderRadius: "var(--radius-md)", marginTop: 6, maxHeight: 220, overflow: "auto", color: "var(--ink-800)" }}>
           {filled}
         </pre>
@@ -101,7 +101,7 @@ export default function UseModal({ promptId, title, body, variables, signedIn, o
           <Button variant="secondary" icon={<ExternalLink size={14} />} disabled={tooLong} onClick={() => open("chatgpt")}>Open in ChatGPT</Button>
           <Button variant="secondary" icon={<ExternalLink size={14} />} disabled={tooLong} onClick={() => open("claude")}>Open in Claude</Button>
         </div>
-        {tooLong && <p style={{ fontSize: "var(--fs-micro)", color: "var(--ink-500)", marginTop: 6 }}>Too long to open directly. Copy it and paste it into the app instead.</p>}
+        {tooLong && <p style={{ fontSize: "var(--fs-micro)", color: "var(--ink-500)", marginTop: 6 }}>Too long to open. Copy it instead.</p>}
       </div>
     </div>
   )

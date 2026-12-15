@@ -30,7 +30,7 @@ export default function ConnectAllow() {
       navigate("/login?for=prompts&mode=signin", { replace: true })
       return
     }
-    if (!id) { setError("This link is missing a part. Start again from your AI app."); return }
+    if (!id) { setError("Broken link. Start again from your AI app."); return }
     getSignInRequest(id).then(setReq).catch((e: Error) => setError(e.message))
   }, [id, navigate])
 
@@ -66,7 +66,7 @@ export default function ConnectAllow() {
           <div role="alert" style={{ display: "flex", gap: 10, alignItems: "flex-start" }}>
             <AlertCircle size={18} style={{ color: "var(--color-red-600)", flexShrink: 0, marginTop: 2 }} aria-hidden />
             <div>
-              <h1 style={{ fontSize: 18, fontWeight: 600, margin: "0 0 6px" }}>This link doesn't work any more</h1>
+              <h1 style={{ fontSize: 18, fontWeight: 600, margin: "0 0 6px" }}>Link expired</h1>
               <p style={{ fontSize: 14, color: "var(--ink-500)", margin: 0, lineHeight: 1.5 }}>{error}</p>
             </div>
           </div>
@@ -74,12 +74,12 @@ export default function ConnectAllow() {
           <div className="skeleton" style={{ height: 160 }} aria-busy="true" />
         ) : leaving ? (
           <p role="status" style={{ fontSize: 15, margin: 0, display: "flex", gap: 8, alignItems: "center" }}>
-            <Check size={17} aria-hidden /> Done. Taking you back to {req.app}…
+            <Check size={17} aria-hidden /> Done. Back to {req.app}…
           </p>
         ) : (
           <>
             <h1 style={{ fontSize: 20, fontWeight: 600, margin: "0 0 8px", lineHeight: 1.3 }}>
-              {req.app} wants to use your Arceo prompts
+              Allow {req.app}?
             </h1>
             <p style={{ fontSize: 14, color: "var(--ink-500)", margin: "0 0 18px", lineHeight: 1.5 }}>
               Signed in as {email || "you"}.
@@ -87,9 +87,9 @@ export default function ConnectAllow() {
 
             <ul style={{ listStyle: "none", margin: "0 0 18px", padding: 0, display: "flex", flexDirection: "column", gap: 10 }}>
               {[
-                "Find and use prompts from your team and the public library",
-                "Save new prompts as drafts only you can see",
-                "Get the prompts you send it from Arceo",
+                "Find and use your prompts",
+                "Save private drafts",
+                "Get prompts you send it",
               ].map((t) => (
                 <li key={t} style={{ display: "flex", gap: 10, fontSize: 14, lineHeight: 1.45 }}>
                   <ScrollText size={16} style={{ color: "var(--ink-500)", flexShrink: 0, marginTop: 2 }} aria-hidden />
@@ -102,8 +102,8 @@ export default function ConnectAllow() {
               fontSize: 13, color: "var(--ink-600)", background: "var(--paper-2, #F4F4F5)", border: "1px solid var(--line)",
               borderRadius: 8, padding: "9px 11px", margin: "0 0 20px", lineHeight: 1.5,
             }}>
-              After you allow it, you go back to <b style={{ overflowWrap: "anywhere" }}>{req.returns_to}</b>.
-              Only allow apps you're adding yourself, right now.
+              Returns to <b style={{ overflowWrap: "anywhere" }}>{req.returns_to}</b>.
+              Only allow apps you're adding right now.
             </p>
 
             <div style={{ display: "flex", gap: 10 }}>
