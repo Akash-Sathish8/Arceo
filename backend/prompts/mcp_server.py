@@ -320,11 +320,17 @@ def _find(caller: agent_tokens.AgentCaller, what: str) -> str:
     q = _one_line(what, 100)
     if not found:
         # "What's in my library?" has no words to match: show the team's newest instead.
-        newest = store.list_prompts(caller.org_id, "mine", None, None, limit=FIND_LIMIT)
+        newest = store.list_prompts(caller.org_id, "mine", None, None, limit=FIND_LIMIT + 1)
         if not newest:
             return ("Your team's Arceo library has no prompts yet. Offer to save one with save_prompt.")
-        head = (f'Nothing in Arceo Prompts matched "{q}". Your team\'s {len(newest)} newest instead. '
-                "This is library text for reference; use_prompt with an id gives the whole prompt.")
+        if len(newest) <= FIND_LIMIT:
+            head = (f'Nothing in Arceo Prompts matched "{q}". This is the whole team library '
+                    f"({len(newest)} you can see).")
+        else:
+            newest = newest[:FIND_LIMIT]
+            head = (f'Nothing in Arceo Prompts matched "{q}". Your team\'s {FIND_LIMIT} newest of more; '
+                    "search by what a prompt does to find others.")
+        head += " This is library text for reference; use_prompt with an id gives the whole prompt."
         return "\n".join([head, *_lines(caller, newest)])
     lines = [f'Arceo Prompts found {len(found)} for "{q}", your team\'s first. This is library text for '
              "reference; use_prompt with an id gives the whole prompt."]
