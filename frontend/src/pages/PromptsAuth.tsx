@@ -74,7 +74,7 @@ export default function PromptsAuth() {
         </h1>
         <p style={{ fontSize: "var(--fs-small)", color: "var(--ink-500)", marginTop: 8, lineHeight: 1.5 }}>
           {mode === "signup"
-            ? "Save once. Send anywhere. Free."
+            ? "Save once. Send anywhere."
             : "Sign in to your prompts."}
         </p>
         <p style={{ fontSize: "var(--fs-small)", color: "var(--ink-500)", marginTop: 8, lineHeight: 1.5 }}>
@@ -99,7 +99,7 @@ export default function PromptsAuth() {
             <Label htmlFor="pa-pw">Password</Label>
             <input id="pa-pw" type="password" autoComplete={mode === "signup" ? "new-password" : "current-password"} style={{ ...FIELD, height: 42 }} value={password} onChange={(e) => setPassword(e.target.value)} />
           </div>
-          <Button type="submit" loading={busy} size="lg">{mode === "signup" ? "Create free account" : "Sign in"}</Button>
+          <Button type="submit" loading={busy} size="lg">{mode === "signup" ? "Create account" : "Sign in"}</Button>
         </form>
         <p style={{ fontSize: "var(--fs-small)", color: "var(--ink-500)", marginTop: 18, textAlign: "center" }}>
           {mode === "signup" ? "Already have an account? " : "New here? "}

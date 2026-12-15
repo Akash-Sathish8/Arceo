@@ -5,8 +5,9 @@ How a customer's people get in (decided 2026-12-14, no email service in producti
   * The first person signs up and is the admin of a new, empty company.
   * The admin copies a **join link** (POST /api/team/links) and pastes it into
     Slack or email. Anyone with it joins that company with the link's role,
-    choosing their own password (POST /api/auth/invite/{token}). Links last 7
-    days and up to 25 people; an admin can turn one off.
+    choosing their own password (POST /api/auth/invite/{token}). The admin picks
+    how long a link lasts (7 or 30 days), how many people it lets in (25, 100 or
+    250) and, optionally, the only email domain it accepts; they can turn one off.
   * Someone who already made an account of their own opens the link signed in
     and moves it in ("move"), allowed only while they're the only person in
     their old company. Their prompts and workflows come with them; their
@@ -42,7 +43,12 @@ invite_router = APIRouter(prefix="/api/auth/invite", tags=["team"])
 
 JOIN_DAYS = 7
 JOIN_MAX_USES = 25
+JOIN_DAY_CHOICES = (7, 30)
+JOIN_USE_CHOICES = (25, 100, 250)
 RESET_HOURS = 24
+# Joining from one office: the per-IP cap on link use is generous (a whole team
+# shares one address); each email and each link still has its own tighter cap.
+INVITE_IP_MAX = 300
 DEAD_LINK = "This link doesn't work any more. Ask your admin for a new one."
 
 
@@ -72,21 +78,35 @@ def _display(conn, user_id: Optional[str]) -> Optional[str]:
 
 
 def _new_link(conn, org_id: str, kind: str, created_by: str, *, role: Optional[str] = None,
-              user_id: Optional[str] = None, note: Optional[str] = None) -> tuple[str, dict]:
+              user_id: Optional[str] = None, note: Optional[str] = None, days: int = JOIN_DAYS,
+              max_uses: int = JOIN_MAX_USES, email_domain: Optional[str] = None) -> tuple[str, dict]:
     token = secrets.token_urlsafe(24)
     now = _now()
-    expires = now + (timedelta(days=JOIN_DAYS) if kind == "join" else timedelta(hours=RESET_HOURS))
+    expires = now + (timedelta(days=days) if kind == "join" else timedelta(hours=RESET_HOURS))
     row = {
         "id": f"inv_{uuid.uuid4().hex[:16]}", "org_id": org_id, "token_hash": _hash(token), "kind": kind,
         "role": role, "user_id": user_id, "note": (note or "").strip()[:80] or None, "created_by": created_by,
         "created_at": _iso(now), "expires_at": _iso(expires),
-        "max_uses": JOIN_MAX_USES if kind == "join" else 1, "use_count": 0, "revoked_at": None,
+        "max_uses": max_uses if kind == "join" else 1, "use_count": 0, "revoked_at": None,
+        "email_domain": email_domain if kind == "join" else None,
     }
     conn.execute(
         "INSERT INTO team_invites (id, org_id, token_hash, kind, role, user_id, note, created_by, created_at, "
-        "expires_at, max_uses, use_count) VALUES (%(id)s, %(org_id)s, %(token_hash)s, %(kind)s, %(role)s, "
-        "%(user_id)s, %(note)s, %(created_by)s, %(created_at)s, %(expires_at)s, %(max_uses)s, 0)", row)
+        "expires_at, max_uses, use_count, email_domain) VALUES (%(id)s, %(org_id)s, %(token_hash)s, %(kind)s, "
+        "%(role)s, %(user_id)s, %(note)s, %(created_by)s, %(created_at)s, %(expires_at)s, %(max_uses)s, 0, "
+        "%(email_domain)s)", row)
     return token, row
+
+
+def _clean_domain(raw: Optional[str]) -> Optional[str]:
+    """'@Acme.com ' -> 'acme.com'; empty -> None. Refuses anything that isn't a domain."""
+    import re
+    d = (raw or "").strip().lower().lstrip("@")
+    if not d:
+        return None
+    if not re.match(r"^[a-z0-9-]+(\.[a-z0-9-]+)+$", d):
+        raise HTTPException(status_code=400, detail="Enter a domain like acme.com.")
+    return d
 
 
 def _link_view(conn, r: dict) -> dict:
@@ -95,7 +115,8 @@ def _link_view(conn, r: dict) -> dict:
              else "full" if r["use_count"] >= r["max_uses"] else "active")
     return {"id": r["id"], "kind": r["kind"], "role": r["role"], "note": r["note"],
             "created_by": _display(conn, r["created_by"]), "created_at": r["created_at"],
-            "expires_at": r["expires_at"], "use_count": r["use_count"], "max_uses": r["max_uses"], "state": state}
+            "expires_at": r["expires_at"], "use_count": r["use_count"], "max_uses": r["max_uses"], "state": state,
+            "email_domain": r.get("email_domain")}
 
 
 # ── admin: links ─────────────────────────────────────────────────────────
@@ -103,6 +124,9 @@ def _link_view(conn, r: dict) -> dict:
 class LinkRequest(BaseModel):
     role: Literal["editor", "viewer"] = "editor"
     note: Optional[str] = None
+    days: Literal[7, 30] = 7
+    max_uses: Literal[25, 100, 250] = 25
+    email_domain: Optional[str] = Field(default=None, max_length=120)
 
 
 @router.get("/links")
@@ -119,9 +143,12 @@ def create_link(req: LinkRequest, user: dict = Depends(get_current_user)):
     """A join link. The token is in this response only."""
     org_id = _admin(user)
     with get_db() as conn:
-        token, row = _new_link(conn, org_id, "join", user["sub"], role=req.role, note=req.note)
+        domain = _clean_domain(req.email_domain)
+        token, row = _new_link(conn, org_id, "join", user["sub"], role=req.role, note=req.note,
+                               days=req.days, max_uses=req.max_uses, email_domain=domain)
         log_audit(conn, user["sub"], user.get("email"), "TEAM_LINK_CREATED", resource=row["id"],
-                  detail=f"Join link for {req.role}s", org_id=org_id)
+                  detail=f"Join link for {req.role}s ({req.max_uses} people, {req.days} days"
+                         + (f", @{domain} only" if domain else "") + ")", org_id=org_id)
         out = _link_view(conn, row)
     return {**out, "token": token}
 
@@ -156,6 +183,37 @@ def reset_link(user_id: str = Path(..., max_length=64), user: dict = Depends(get
         log_audit(conn, user["sub"], user.get("email"), "TEAM_RESET_LINK", resource=user_id,
                   detail=f"Password reset link for {target['email']}", org_id=org_id)
     return {"token": token, "expires_at": row["expires_at"], "email": target["email"]}
+
+
+# ── admin: change someone's role ─────────────────────────────────────────
+
+class RoleRequest(BaseModel):
+    role: Literal["admin", "editor", "viewer"]
+
+
+@router.put("/{user_id}/role")
+def set_role(req: RoleRequest, user_id: str = Path(..., max_length=64), user: dict = Depends(get_current_user)):
+    """Promote or demote a teammate. A company always keeps at least one active admin.
+
+    The role is read from the database on every request (auth.get_current_user),
+    so the change applies at once without signing anyone out."""
+    org_id = _admin(user)
+    with get_db() as conn:
+        target = conn.execute("SELECT id, email, role, disabled_at FROM users WHERE id = %s AND org_id = %s",
+                              (user_id, org_id)).fetchone()
+        if not target:
+            raise HTTPException(status_code=404, detail="Teammate not found")
+        if target["role"] == req.role:
+            return {"id": user_id, "role": req.role}
+        if target["role"] == "admin" and req.role != "admin" and not target["disabled_at"]:
+            admins = conn.execute("SELECT count(*) AS n FROM users WHERE org_id = %s AND role = 'admin' "
+                                  "AND disabled_at IS NULL", (org_id,)).fetchone()["n"]
+            if admins <= 1:
+                raise HTTPException(status_code=409, detail="Your team needs at least one admin. Make someone else admin first.")
+        conn.execute("UPDATE users SET role = %s WHERE id = %s AND org_id = %s", (req.role, user_id, org_id))
+        log_audit(conn, user["sub"], user.get("email"), "TEAM_ROLE", resource=user_id,
+                  detail=f"{target['email']}: {target['role']} -> {req.role}", org_id=org_id)
+    return {"id": user_id, "role": req.role}
 
 
 # ── admin: the company's name (shown on invite links) ───────────────────
@@ -259,7 +317,8 @@ def open_link(request: Request, token: str = Path(..., max_length=128)):
     with _as_system(), get_db() as conn:
         row = _live_link(conn, token)
         out = {"kind": row["kind"], "company": _company(conn, row["org_id"]),
-               "invited_by": _display(conn, row["created_by"]), "role": row["role"]}
+               "invited_by": _display(conn, row["created_by"]), "role": row["role"],
+               "email_domain": row.get("email_domain")}
         if row["kind"] == "reset":
             u = conn.execute("SELECT email FROM users WHERE id = %s", (row["user_id"],)).fetchone()
             out["email"] = u["email"] if u else None
@@ -305,10 +364,26 @@ def _session(conn, user_id: str) -> dict:
 
 @invite_router.post("/{token}")
 def use_link(req: UseLink, request: Request, token: str = Path(..., max_length=128)):
-    from main import check_auth_rate_limit
-    check_auth_rate_limit(request, req.email or "")
+    """Join, move in, or reset a password with a link.
+
+    Rate limits: a whole office joins from one IP, so a live link isn't held to the
+    tight per-IP sign-in budget. Each link (twice its size per window) and each
+    email keep their own caps, and the IP has a generous ceiling. A dead or made-up
+    link counts against the normal per-IP sign-in budget, so guessing links still
+    hits the tight limit."""
+    from main import (RATE_LIMIT_AUTH_MAX, RATE_LIMIT_AUTH_WINDOW, check_auth_rate_limit,
+                      check_rate_limit, client_ip)
+    ip = client_ip(request)
+    check_rate_limit(f"invite-ip:{ip}", INVITE_IP_MAX, RATE_LIMIT_AUTH_WINDOW)
     with _as_system(), get_db() as conn:
-        row = _live_link(conn, token)
+        try:
+            row = _live_link(conn, token)
+        except HTTPException:
+            check_auth_rate_limit(request, "")
+            raise
+        check_rate_limit(f"invite-link:{row['id']}", max(50, 2 * int(row["max_uses"] or 1)), RATE_LIMIT_AUTH_WINDOW)
+        if req.email:
+            check_rate_limit(f"auth-email:{req.email.strip().lower()}", RATE_LIMIT_AUTH_MAX, RATE_LIMIT_AUTH_WINDOW)
         if row["kind"] == "reset":
             return _reset(conn, row, req)
         if req.move:
@@ -342,6 +417,12 @@ def _join(conn, row: dict, req: UseLink) -> dict:
     email = (req.email or "").strip().lower()
     if not re.match(r"^[^@\s]+@[^@\s]+\.[^@\s]+$", email):
         raise HTTPException(status_code=400, detail="Enter a valid email address.")
+    domain = row.get("email_domain")
+    if domain and not email.endswith("@" + domain):
+        raise HTTPException(status_code=403, detail=f"This link is for @{domain} emails only.")
+    from auth import OPEN_DEMO_MARKER
+    if OPEN_DEMO_MARKER in email:
+        raise HTTPException(status_code=400, detail="Use a different email address.")
     pw = _check_password(req.password)
     if conn.execute("SELECT 1 FROM users WHERE lower(email) = %s", (email,)).fetchone():
         hash_password(pw)   # same time as the create path (see signup)
@@ -365,6 +446,9 @@ def _move(conn, row: dict, request: Request) -> dict:
     old_org, uid = me.get("org_id"), me.get("sub")
     if old_org == row["org_id"]:
         raise HTTPException(status_code=409, detail="You're already on this team.")
+    domain = row.get("email_domain")
+    if domain and not (me.get("email") or "").lower().endswith("@" + domain):
+        raise HTTPException(status_code=403, detail=f"This link is for @{domain} emails only.")
     if not _solo(conn, me):
         raise HTTPException(status_code=409, detail=(
             "Your account belongs to a company with other people in it, so it can't move. "

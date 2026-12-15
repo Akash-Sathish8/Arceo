@@ -60,6 +60,8 @@ export function logout(): void {
   // A prompts workspace signs back in on the prompts sign-in page.
   let prompts = false;
   try { prompts = localStorage.getItem("arceo.workspace") === "prompts"; } catch { /* ignore */ }
+  // The next person on this browser starts clean (the sign-in page they land on is chosen above).
+  try { localStorage.removeItem("arceo.workspace"); } catch { /* ignore */ }
   window.location.href = prompts ? "/login?for=prompts" : "/login";
 }
 

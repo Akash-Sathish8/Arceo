@@ -44,10 +44,12 @@ def test_real_accounts_still_authenticate_normally(client, open_login):
     r = _login(client, org["email"], "pw12345678")
     assert r.status_code == 200
     assert r.json()["user"]["org_id"] == org["org_id"]
-    # Wrong password does NOT reach the real org: it gets a fresh one instead.
+    # A wrong password for a real account is an error, never a throwaway demo
+    # company the nightly purge deletes (2026-12-15), whatever case was typed.
     r2 = _login(client, org["email"], "not-the-password")
-    assert r2.status_code == 200
-    assert r2.json()["user"]["org_id"] != org["org_id"]
+    assert r2.status_code == 401
+    assert _login(client, org["email"].upper(), "not-the-password").status_code == 401
+    assert _login(client, org["email"].upper(), "pw12345678").json()["user"]["org_id"] == org["org_id"]
 
 
 def test_flag_off_keeps_the_401_contract(client, monkeypatch):

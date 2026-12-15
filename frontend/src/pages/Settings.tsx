@@ -1,7 +1,7 @@
 import { useState, useEffect, useCallback } from "react";
 import { Eye, EyeOff, Copy, Check, Users, KeyRound, UserCircle, Banknote, Bell, X, Cpu } from "lucide-react";
 import ModelKeysSection from "@/components/prompts/ModelKeysSection";
-import { apiFetch, getUser, getToken } from "@/lib/api";
+import { apiFetch, getUser, getToken, setToken } from "@/lib/api";
 import { timeAgo } from "@/lib/utils";
 import { Button } from "@/components/ui/Button";
 import { toast } from "@/components/shared/Toast";
@@ -387,21 +387,6 @@ function CostOverridesSection({ inputStyle }: { inputStyle: React.CSSProperties 
 
 // ── Notifications section ───────────────────────────────────────────────────
 
-// ── TeamMembers ───────────────────────────────────────────────────────────────
-// Replaces a hardcoded "it's just you" card. Invite existed with no way to see
-// who actually holds access, and no way to take it away (MED-001) — which is the
-// first thing an access review needs.
-
-interface TeamMember {
-  id: string;
-  email: string;
-  name: string;
-  role: string;
-  disabled_at: string | null;
-  active: boolean;
-  is_self: boolean;
-}
-
 interface ApiKey {
   id: string;
   key_prefix: string;
@@ -531,120 +516,45 @@ function ApiKeys({ reloadKey, canManage }: { reloadKey: number; canManage: boole
   );
 }
 
-function TeamMembers({ reloadKey }: { reloadKey: number }) {
-  const [members, setMembers] = useState<TeamMember[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [busyId, setBusyId] = useState<string | null>(null);
+// ── Change password (POST /api/auth/change-password; other sessions end) ─────
 
-  const load = useCallback(() => {
-    apiFetch<{ members: TeamMember[] }>("/api/team")
-      .then((d) => setMembers(d.members || []))
-      .catch(() => {})
-      .finally(() => setLoading(false));
-  }, []);
+function ChangePassword({ inputStyle }: { inputStyle: React.CSSProperties }) {
+  const [current, setCurrent] = useState("");
+  const [next, setNext] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
 
-  useEffect(load, [load, reloadKey]);
-
-  const act = async (m: TeamMember, action: "revoke" | "restore") => {
-    if (
-      action === "revoke" &&
-      !window.confirm(
-        `Revoke access for ${m.email}?\n\nThey will be signed out everywhere immediately and ` +
-          `won't be able to sign back in. Their history stays in the audit log.`,
-      )
-    )
-      return;
-    setBusyId(m.id);
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError("");
+    if (next.length < 8) { setError("New password: 8+ characters."); return; }
+    setBusy(true);
     try {
-      await apiFetch(`/api/team/${m.id}/${action}`, { method: "POST" });
-      toast(action === "revoke" ? `Access revoked for ${m.email}` : `Access restored for ${m.email}`);
-      load();
-    } catch (e) {
-      // Surfaces the server's reason — last-admin and revoke-yourself are refused.
-      toast(e instanceof Error ? e.message : "Could not update access", "error");
+      const r = await apiFetch<{ token?: string }>("/api/auth/change-password", {
+        method: "POST",
+        body: JSON.stringify({ current_password: current, new_password: next }),
+        skipLogoutOn401: true,
+      });
+      if (r?.token) setToken(r.token);
+      setCurrent(""); setNext("");
+      toast("Password changed");
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "";
+      setError(/current|incorrect|wrong|401/i.test(msg) ? "Current password is wrong." : msg || "Couldn't change it.");
     }
-    setBusyId(null);
+    setBusy(false);
   };
 
-  if (loading) return null;
-
   return (
-    <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-      {members.map((m) => (
-        <div
-          key={m.id}
-          style={{
-            display: "flex",
-            alignItems: "center",
-            gap: 12,
-            background: "var(--bg-sunken)",
-            border: "1px solid var(--border)",
-            borderRadius: "var(--radius-lg)",
-            padding: "10px 12px",
-            opacity: m.active ? 1 : 0.6,
-          }}
-        >
-          <div
-            style={{
-              width: 32,
-              height: 32,
-              borderRadius: "50%",
-              background: m.active ? "var(--color-cta)" : "#9ca3af",
-              color: "var(--text-inverse)",
-              fontSize: 13,
-              fontWeight: 600,
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "center",
-              flexShrink: 0,
-            }}
-          >
-            {m.email?.[0]?.toUpperCase() ?? "?"}
-          </div>
-          <div style={{ flex: 1, minWidth: 0 }}>
-            <div
-              style={{
-                fontSize: 13,
-                fontWeight: 500,
-                color: "var(--text-primary)",
-                overflow: "hidden",
-                textOverflow: "ellipsis",
-                whiteSpace: "nowrap",
-                textDecoration: m.active ? "none" : "line-through",
-              }}
-            >
-              {m.email}
-            </div>
-            <div style={{ fontSize: 13, color: "var(--text-secondary)", textTransform: "capitalize" }}>
-              {m.active ? m.role : "Access revoked"}
-            </div>
-          </div>
-          {m.is_self && (
-            <span
-              style={{
-                fontSize: 10,
-                fontWeight: 600,
-                padding: "2px 8px",
-                borderRadius: "var(--radius-full)",
-                background: "#e5e7eb",
-                color: "var(--text-secondary)",
-              }}
-            >
-              You
-            </span>
-          )}
-          {!m.is_self && (
-            <Button
-              variant={m.active ? "destructive" : "secondary"}
-              onClick={() => act(m, m.active ? "revoke" : "restore")}
-              disabled={busyId === m.id}
-            >
-              {busyId === m.id ? "…" : m.active ? "Revoke" : "Restore"}
-            </Button>
-          )}
-        </div>
-      ))}
-    </div>
+    <form onSubmit={submit} style={{ display: "flex", flexDirection: "column", gap: 10, maxWidth: 360 }}>
+      <h3 style={{ fontSize: 13, fontWeight: 600, color: "var(--text-primary)", margin: 0 }}>Change password</h3>
+      <input type="password" autoComplete="current-password" aria-label="Current password" placeholder="Current password"
+        value={current} onChange={(e) => setCurrent(e.target.value)} style={inputStyle} />
+      <input type="password" autoComplete="new-password" aria-label="New password" placeholder="New password"
+        value={next} onChange={(e) => setNext(e.target.value)} style={inputStyle} />
+      {error && <p role="alert" style={{ fontSize: 12, color: "var(--critical, #dc2626)", margin: 0 }}>{error}</p>}
+      <div><Button type="submit" variant="secondary" loading={busy} disabled={!current || !next}>Change password</Button></div>
+    </form>
   );
 }
 
@@ -806,15 +716,6 @@ export default function Settings() {
   const maskedToken = token ? token.slice(0, Math.min(16, token.length)) + "•".repeat(Math.max(0, Math.min(24, token.length - 16))) : "Not set";
   const [showToken, setShowToken] = useState(false);
 
-  const [inviteEmail, setInviteEmail] = useState("");
-  const [inviteRole, setInviteRole] = useState("editor");
-  const [inviteError, setInviteError] = useState("");
-  const [inviteSent, setInviteSent] = useState(false);
-  // Bumped after an invite so the members list picks up the new teammate.
-  const [teamReloadKey, setTeamReloadKey] = useState(0);
-  const [inviteSending, setInviteSending] = useState(false);
-  const [createdEmail, setCreatedEmail] = useState("");
-  const [tempPass, setTempPass] = useState("");
 
   // ── API keys ──────────────────────────────────────────────────────────────
   // POST/DELETE /api/keys are admin-gated (_RBAC_ADMIN_PREFIXES, main.py:134),
@@ -851,7 +752,7 @@ export default function Settings() {
 
   // A deep link like /settings#model-keys (from the QA panel) opens that section.
   const [activeSection, setActiveSection] = useState(() =>
-    typeof window !== "undefined" && window.location.hash === "#model-keys" ? "model-keys" : "api");
+    typeof window !== "undefined" && window.location.hash === "#model-keys" ? "model-keys" : "account");
   const [firstAgentId, setFirstAgentId] = useState("your-agent-id");
 
   useEffect(() => {
@@ -864,58 +765,6 @@ export default function Settings() {
       })
       .catch(() => {});
   }, []);
-
-  // A single-use temp password the admin hands over. crypto.getRandomValues,
-  // not Math.random — this is a credential, and Math.random is a predictable
-  // PRNG. 16 chars from a 32-symbol alphabet, comfortably over the API's
-  // 8-character floor.
-  const generateTempPassword = (): string => {
-    const alphabet = "abcdefghijkmnopqrstuvwxyz23456789";
-    const bytes = new Uint8Array(16);
-    crypto.getRandomValues(bytes);
-    return Array.from(bytes, (b) => alphabet[b % alphabet.length]).join("");
-  };
-
-  const sendInvite = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setInviteSending(true);
-    setInviteError("");
-    const emailToCreate = inviteEmail.trim();
-    const tempPassword = generateTempPassword();
-    try {
-      // POST /api/team/invite — NOT /api/auth/signup. Signup mints a brand-new
-      // organization and hardcodes role "admin" (main.py:1655-1676), so the
-      // "invited" teammate landed in their own empty tenant and saw none of
-      // this org's data. team/invite inserts into the CALLER's org_id with the
-      // chosen role, and is itself admin-gated.
-      await apiFetch("/api/team/invite", {
-        method: "POST",
-        body: JSON.stringify({
-          email: emailToCreate,
-          password: tempPassword,
-          name: emailToCreate.split("@")[0],
-          role: inviteRole,
-        }),
-      });
-      setCreatedEmail(emailToCreate);
-      setTempPass(tempPassword);
-      setInviteEmail("");
-      setInviteSent(true);
-      setTeamReloadKey((k) => k + 1);
-    } catch (err) {
-      // Previously this swallowed every failure and still rendered "invited",
-      // so a duplicate email or a permission error looked like success.
-      const msg = err instanceof Error ? err.message : "";
-      setInviteError(
-        /409|already/i.test(msg)
-          ? "That email already has an account."
-          : /403|admin/i.test(msg)
-          ? "Only an admin can invite teammates."
-          : msg || "Couldn't send the invite. Please try again.",
-      );
-    }
-    setInviteSending(false);
-  };
 
   const tokenPrefix = token.slice(0, 20);
 
@@ -971,13 +820,14 @@ if (await enforce("Stripe", "create_refund", { amount: 500 })) {
   await stripe.refunds.create({ ... });
 }`;
 
+  // Account first: it's the one tab everyone needs. Team is admins only.
   const sections: NavSection[] = [
+    { id: "account", label: "Account",           icon: <UserCircle size={15} /> },
+    { id: "model-keys", label: "Model keys",     icon: <Cpu size={15} /> },
+    ...(isAdmin ? [{ id: "team", label: "Team", icon: <Users size={15} /> }] : []),
     { id: "api",     label: "API & Integration", icon: <KeyRound size={15} /> },
     { id: "cost",    label: "Cost model",        icon: <Banknote size={15} /> },
-    { id: "model-keys", label: "Model keys",     icon: <Cpu size={15} /> },
     { id: "notifications", label: "Notifications", icon: <Bell size={15} /> },
-    { id: "team",    label: "Team",              icon: <Users size={15} /> },
-    { id: "account", label: "Account",           icon: <UserCircle size={15} /> },
   ];
 
   const inputStyle: React.CSSProperties = {
@@ -995,15 +845,19 @@ if (await enforce("Stripe", "create_refund", { amount: 500 })) {
   };
 
   return (
-    <div style={{ padding: 40, minHeight: "100%" }}>
+    <div style={{ padding: "clamp(16px, 4vw, 40px)", minHeight: "100%", maxWidth: "100%", boxSizing: "border-box" }}>
       <div style={{ marginBottom: 32 }}>
         <h1 style={{ fontSize: 24, fontWeight: 700, color: "var(--text-primary)", margin: 0, letterSpacing: "-0.02em" }}>Settings</h1>
-        <div style={{ display: "flex", marginTop: 24 }}>
+        <div role="tablist" style={{ display: "flex", marginTop: 24, overflowX: "auto", scrollbarWidth: "none", borderBottom: "1px solid var(--border)" }}>
           {sections.map((s) => (
             <button
               key={s.id}
               onClick={() => setActiveSection(s.id)}
+              role="tab"
+              aria-selected={activeSection === s.id}
               style={{
+                whiteSpace: "nowrap",
+                flexShrink: 0,
                 background: "transparent",
                 border: "none",
                 padding: "8px 16px 10px",
@@ -1388,202 +1242,12 @@ if (await enforce("Stripe", "create_refund", { amount: 500 })) {
 
           {/* ── Team ── */}
           {activeSection === "team" && (
-            <div
-              style={{
-                background: "var(--bg-card)",
-                border: "1px solid var(--border)",
-                borderRadius: "var(--radius-lg)",
-                padding: 24,
-                display: "flex",
-                flexDirection: "column",
-                gap: 24,
-              }}
-            >
-              <div>
-                <h2
-                  style={{ fontSize: 15, fontWeight: 600, color: "var(--text-primary)", margin: "0 0 4px" }}
-                >
-                  Team Members
-                </h2>
-                <p style={{ fontSize: 13, color: "var(--text-secondary)", margin: 0 }}>
-                  Invite teammates to view agents, run simulations, and manage policies.
-                  Revoking signs someone out everywhere immediately and blocks them from
-                  signing back in.
-                </p>
-              </div>
-
-              <TeamMembers reloadKey={teamReloadKey} />
-
-              {/* Invite form */}
-              <div>
-                <h3
-                  style={{
-                    fontSize: 13,
-                    fontWeight: 600,
-                    color: "var(--text-primary)",
-                    margin: "0 0 4px",
-                  }}
-                >
-                  Invite a teammate
-                </h3>
-                <p style={{ fontSize: 13, color: "var(--text-secondary)", marginBottom: 12 }}>
-                  Add someone to this workspace. They'll see the same agents, spend, and
-                  simulations you do. What they can change depends on the role you pick.
-                </p>
-                <p style={{ fontSize: 13, color: "var(--text-secondary)", marginBottom: 12 }}>
-                  Easier: make an invite link on <a href="/prompts/team" style={{ color: "var(--text-primary)", textDecoration: "underline" }}>Your team</a>.
-                  People join with their own password, and you don't have to pass one on.
-                </p>
-
-                {inviteSent ? (
-                  <div
-                    style={{
-                      border: "1px solid #bbf7d0",
-                      background: "var(--safe-bg)",
-                      borderRadius: "var(--radius-lg)",
-                      padding: 16,
-                      display: "flex",
-                      flexDirection: "column",
-                      gap: 8,
-                    }}
-                  >
-                    <div style={{ fontSize: 13, fontWeight: 600, color: "#166534" }}>
-                      {createdEmail} added to your workspace
-                    </div>
-                    {tempPass ? (
-                      <>
-                        <p style={{ fontSize: 12, color: "#15803d", margin: 0 }}>
-                          Share these login credentials with them:
-                        </p>
-                        <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-                          <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                            <span
-                              style={{
-                                fontSize: 11,
-                                fontWeight: 600,
-                                color: "#15803d",
-                                width: 64,
-                              }}
-                            >
-                              Email
-                            </span>
-                            <code
-                              style={{
-                                fontSize: 12,
-                                background: "var(--bg-card)",
-                                border: "1px solid #bbf7d0",
-                                borderRadius: "var(--radius-md)",
-                                padding: "2px 8px",
-                                color: "#166534",
-                              }}
-                            >
-                              {createdEmail}
-                            </code>
-                          </div>
-                          <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                            <span
-                              style={{
-                                fontSize: 11,
-                                fontWeight: 600,
-                                color: "#15803d",
-                                width: 64,
-                              }}
-                            >
-                              Password
-                            </span>
-                            <code
-                              style={{
-                                fontSize: 12,
-                                background: "var(--bg-card)",
-                                border: "1px solid #bbf7d0",
-                                borderRadius: "var(--radius-md)",
-                                padding: "2px 8px",
-                                color: "#166534",
-                              }}
-                            >
-                              {tempPass}
-                            </code>
-                          </div>
-                        </div>
-                        <p style={{ fontSize: 11, color: "var(--safe)", margin: 0 }}>
-                          They can change their password after signing in.
-                        </p>
-                      </>
-                    ) : null}
-                    <Button
-                      style={{ marginTop: 8 }}
-                      onClick={() => {
-                        setInviteSent(false);
-                        setCreatedEmail("");
-                        setTempPass("");
-                        setInviteError("");
-                      }}
-                    >
-                      Invite another
-                    </Button>
-                  </div>
-                ) : (
-                  <>
-                    <form onSubmit={sendInvite} style={{ display: "flex", gap: 8 }}>
-                      <input
-                        type="email"
-                        placeholder="teammate@company.com"
-                        value={inviteEmail}
-                        onChange={(e) => setInviteEmail(e.target.value)}
-                        required
-                        style={{ ...inputStyle, flex: 1, width: "auto" }}
-                        onFocus={(e) => {
-                          (e.target as HTMLInputElement).style.borderColor = "var(--border-focus)";
-                        }}
-                        onBlur={(e) => {
-                          (e.target as HTMLInputElement).style.borderColor = "transparent";
-                        }}
-                      />
-                      <select
-                        value={inviteRole}
-                        onChange={(e) => setInviteRole(e.target.value)}
-                        aria-label="Role"
-                        style={{ ...inputStyle, width: "auto" }}
-                      >
-                        <option value="viewer">Viewer</option>
-                        <option value="editor">Editor</option>
-                        <option value="admin">Admin</option>
-                      </select>
-                      <Button
-                        type="submit"
-                        disabled={inviteSending}
-                        loading={inviteSending}
-                        style={{ whiteSpace: "nowrap" }}
-                      >
-                        {inviteSending ? "Inviting..." : "Send Invite"}
-                      </Button>
-                    </form>
-                    <p style={{ fontSize: 12, color: "var(--text-muted)", margin: "8px 0 0" }}>
-                      {inviteRole === "viewer"
-                        ? "Can look at agents, spend, and simulation results, but not change anything."
-                        : inviteRole === "editor"
-                        ? "Can register agents, run simulations, and set policies, but not manage API keys, cost settings, or teammates."
-                        : "Full access, including API keys, cost settings, and inviting other people."}
-                    </p>
-                    {inviteError && (
-                      <div
-                        role="alert"
-                        style={{
-                          marginTop: 10,
-                          border: "1px solid var(--severity-critical-border, #fecaca)",
-                          background: "var(--severity-critical-bg, var(--critical-bg))",
-                          color: "var(--severity-critical, #b91c1c)",
-                          borderRadius: "var(--radius-lg)",
-                          padding: "10px 12px",
-                          fontSize: 13,
-                        }}
-                      >
-                        {inviteError}
-                      </div>
-                    )}
-                  </>
-                )}
-              </div>
+            <div style={{ background: "var(--bg-card)", border: "1px solid var(--border)", borderRadius: "var(--radius-lg)", padding: 24, display: "flex", flexDirection: "column", gap: 12, alignItems: "flex-start" }}>
+              <h2 style={{ fontSize: 15, fontWeight: 600, color: "var(--text-primary)", margin: 0 }}>Team</h2>
+              <p style={{ fontSize: 13, color: "var(--text-secondary)", margin: 0 }}>
+                Invite links, roles and password resets live on the Team page.
+              </p>
+              <a href="/prompts/team" className="btn btn--primary" style={{ textDecoration: "none" }}>Open the Team page</a>
             </div>
           )}
 
@@ -1639,22 +1303,17 @@ if (await enforce("Stripe", "create_refund", { amount: 500 })) {
                   </label>
                   <input
                     type="text"
-                    value={user?.role || "admin"}
+                    value={({ admin: "Admin", editor: "Editor", viewer: "Viewer" } as Record<string, string>)[user?.role || ""] ?? user?.role ?? ""}
                     readOnly
                     style={{ ...inputStyle, cursor: "not-allowed", opacity: 0.7 }}
                   />
                 </div>
               </div>
 
+              <ChangePassword inputStyle={inputStyle} />
+
               <p style={{ fontSize: 12, color: "var(--text-muted)", margin: 0 }}>
-                To change your password or delete your account, contact{" "}
-                <a
-                  href="mailto:support@arceo.ai"
-                  style={{ color: "var(--text-link)", fontWeight: 500 }}
-                >
-                  support@arceo.ai
-                </a>
-                .
+                To remove your account, ask your admin.
               </p>
             </div>
           )}

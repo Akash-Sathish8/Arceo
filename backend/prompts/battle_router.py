@@ -1,8 +1,11 @@
 """/api/battles: prompt battles, blind voting and leaderboards.
 
-Battles are community by construction (0016 public_read on battles, entries
-and votes). Writes stay own-org: you create battles, entries and votes as
-yourself, and ratings are computed from votes on read.
+Who sees a battle (2026-12-15, 0021): the company that made it, always. Other
+companies only when BOTH companies share outside themselves (the Team page
+switch, organizations.community_sharing, off by default). The signed-out
+/api/public/battles page only shows battles from a company that shares outside.
+Writes stay own-org: you create battles, entries and votes as yourself, and
+ratings are computed from votes on read.
 """
 
 from __future__ import annotations
@@ -63,6 +66,31 @@ def _load(conn, battle_id: str) -> Optional[dict]:
     return store.hydrate(conn.execute("SELECT * FROM battles WHERE id = %s", (battle_id,)).fetchone())
 
 
+def _shares(conn, org_id: Optional[str]) -> bool:
+    """organizations is under RLS (own row only), so another company's switch is read
+    through arceo_org_shares_outside (0021), which returns only the boolean."""
+    if not org_id:
+        return False
+    row = conn.execute("SELECT arceo_org_shares_outside(%s) AS on", (org_id,)).fetchone()
+    return bool(row and row["on"])
+
+
+def _visible(conn, b: Optional[dict], org_id: Optional[str]) -> Optional[dict]:
+    """The battle if this company may see it: its own, or both companies share outside."""
+    if not b:
+        return None
+    if org_id and b.get("org_id") == org_id:
+        return b
+    return b if (_shares(conn, org_id) and _shares(conn, b.get("org_id"))) else None
+
+
+def _load_for(conn, battle_id: str, user: dict) -> dict:
+    b = _visible(conn, _load(conn, battle_id), _org(user))
+    if not b:
+        raise HTTPException(status_code=404, detail="Comparison not found")
+    return b
+
+
 def _entries(conn, battle_id: str) -> list[dict]:
     rows = conn.execute("SELECT * FROM battle_entries WHERE battle_id = %s ORDER BY created_at", (battle_id,)).fetchall()
     return [store.hydrate(r) for r in rows]
@@ -100,12 +128,16 @@ def _view(battle: dict, entries: list[dict], votes: list[dict], viewer_id: Optio
 
 @router.get("")
 def list_battles(user: dict = Depends(get_current_user)):
+    org_id = _org(user)
     with get_db() as conn:
+        outside = _shares(conn, org_id)
         rows = conn.execute(
             "SELECT b.id, b.title, b.task, b.model, b.status, b.created_at, "
             "(SELECT COUNT(*) FROM battle_entries e WHERE e.battle_id = b.id) AS entry_count, "
             "(SELECT COUNT(*) FROM battle_votes v WHERE v.battle_id = b.id) AS vote_count "
-            "FROM battles b ORDER BY (b.status = 'open') DESC, b.created_at DESC LIMIT 100"
+            "FROM battles b WHERE b.org_id = %s OR (%s AND arceo_org_shares_outside(b.org_id)) "
+            "ORDER BY (b.status = 'open') DESC, b.created_at DESC LIMIT 100",
+            (org_id, outside),
         ).fetchall()
     return {"battles": rows}
 
@@ -135,9 +167,7 @@ def create_battle(req: BattleCreate, user: dict = Depends(get_current_user)):
 @router.get("/{battle_id}")
 def get_battle(battle_id: str, sort: Sort = "best", user: dict = Depends(get_current_user)):
     with get_db() as conn:
-        b = _load(conn, battle_id)
-        if not b:
-            raise HTTPException(status_code=404, detail="Comparison not found")
+        b = _load_for(conn, battle_id, user)
         return _view(b, _entries(conn, battle_id), _votes(conn, battle_id), user.get("sub"), sort)
 
 
@@ -147,9 +177,7 @@ def enter_battle(battle_id: str, req: EntryCreate, user: dict = Depends(get_curr
     if not shared_state.rate_limit_ok(f"prompt-qa:{_org(user)}", 6, 300):
         raise HTTPException(status_code=429, detail="Too many runs. Try again in a few minutes.")
     with get_db() as conn:
-        b = _load(conn, battle_id)
-        if not b:
-            raise HTTPException(status_code=404, detail="Comparison not found")
+        b = _load_for(conn, battle_id, user)
         if b["status"] != "open":
             raise HTTPException(status_code=409, detail="This comparison is closed.")
         if conn.execute("SELECT 1 FROM battle_entries WHERE battle_id = %s AND author_id = %s",
@@ -182,9 +210,7 @@ def enter_battle(battle_id: str, req: EntryCreate, user: dict = Depends(get_curr
 def matchup(battle_id: str, user: dict = Depends(get_current_user)):
     """Two blind outputs for the same input. Authors and entry text are not included."""
     with get_db() as conn:
-        b = _load(conn, battle_id)
-        if not b:
-            raise HTTPException(status_code=404, detail="Comparison not found")
+        b = _load_for(conn, battle_id, user)
         entries = _entries(conn, battle_id)
         mine = conn.execute("SELECT entry_a, entry_b, input_index FROM battle_votes WHERE battle_id = %s AND voter_id = %s",
                             (battle_id, user.get("sub"))).fetchall()
@@ -210,9 +236,7 @@ def vote(battle_id: str, req: VoteCreate, user: dict = Depends(get_current_user)
     if req.winner not in (a, b_, "tie"):
         raise HTTPException(status_code=400, detail="The winner must be one of the two entries, or a tie.")
     with get_db() as conn:
-        b = _load(conn, battle_id)
-        if not b:
-            raise HTTPException(status_code=404, detail="Comparison not found")
+        b = _load_for(conn, battle_id, user)
         if b["status"] != "open":
             raise HTTPException(status_code=409, detail="Voting has closed.")
         if req.input_index >= len(b["inputs"] or []):
@@ -251,7 +275,8 @@ def close_battle(battle_id: str, user: dict = Depends(get_current_user)):
 def public_battle(battle_id: str, sort: Sort = "best"):
     with get_db() as conn:
         b = _load(conn, battle_id)
-        if not b:
+        # Signed out: only battles from a company that shares outside itself.
+        if not b or not _shares(conn, b.get("org_id")):
             raise HTTPException(status_code=404, detail="Comparison not found")
         view = _view(b, _entries(conn, battle_id), _votes(conn, battle_id), None, sort)
     for row in view["leaderboard"]:

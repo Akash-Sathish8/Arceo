@@ -29,6 +29,9 @@ interface WorkspaceStore {
   /** Whether this company shares with, and sees prompts from, other companies
    *  (Team page switch; off by default). null until loaded. */
   community: boolean | null
+  /** The company's name (Team page). null until loaded. */
+  company: string | null
+  setCompany: (v: string) => void
   setCommunity: (v: boolean) => void
   load: () => Promise<Workspace>
   set: (v: Workspace) => Promise<void>
@@ -39,13 +42,15 @@ interface WorkspaceStore {
 export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
   workspace: cached(),
   community: null,
+  company: null,
+  setCompany: (v) => set({ company: v }),
   setCommunity: (v) => set({ community: v }),
   load: async () => {
     if (!isLoggedIn()) return get().workspace ?? 'agents'
     try {
-      const r = await apiFetch<{ workspace: Workspace; community?: boolean }>('/api/workspace', { skipLogoutOn401: true })
+      const r = await apiFetch<{ workspace: Workspace; community?: boolean; company?: string | null }>('/api/workspace', { skipLogoutOn401: true })
       remember(r.workspace)
-      set({ workspace: r.workspace, community: !!r.community })
+      set({ workspace: r.workspace, community: !!r.community, company: r.company ?? null })
       return r.workspace
     } catch {
       return get().workspace ?? 'agents'
