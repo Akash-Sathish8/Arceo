@@ -5,7 +5,6 @@ import Footer from "@/components/Footer";
 import Explainer from "@/components/explainer/Explainer";
 import { CheckScene, FillScene, PickScene, SendScene } from "@/components/prompts/scenes";
 import { Button } from "@/components/ui/button";
-import Needs from "@/components/Needs";
 import { APP_URL } from "@/lib/prompts";
 
 /* Arceo Prompts, for people who use AI at work and don't build software.
@@ -49,8 +48,6 @@ const STEPS = [
   },
 ];
 
-const NEEDS = ["An Arceo account. It's free while in beta.", "Nothing to install."];
-
 export default function PromptsPage() {
   return (
     <>
@@ -64,8 +61,7 @@ export default function PromptsPage() {
             Arceo keeps your team's AI prompts in one place, checks each one for problems, and sends it to the AI app you
             use.
           </p>
-          <Needs items={NEEDS} />
-          <div className="mt-8 flex flex-wrap gap-3">
+          <div className="mt-7 flex flex-wrap gap-3">
             <Button asChild className="h-11 px-5 text-[15px]"><a href={START_HREF}>Start your library</a></Button>
             <Button asChild variant="outline" className="h-11 bg-white px-5 text-[15px]"><Link href="/book-demo">Book a demo</Link></Button>
           </div>
