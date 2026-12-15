@@ -19,6 +19,10 @@ from db import get_db
 from prompts import agent_tokens, mcp_server, sends
 from tests.prompt_helpers import signup
 
+# Written for the public library: both companies share outside (see conftest.community_everywhere).
+pytestmark = pytest.mark.usefixtures("community_everywhere")
+
+
 TOOLS = {"find_prompts", "use_prompt", "save_prompt"}
 HEADER = "From Arceo Prompts: '"
 

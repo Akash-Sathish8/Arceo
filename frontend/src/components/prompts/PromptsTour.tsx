@@ -18,7 +18,7 @@
 import { driver, type DriveStep } from "driver.js"
 import "driver.js/dist/driver.css"
 
-export type TourTarget = "search" | "send" | "new-prompt" | "connect"
+export type TourTarget = "search" | "send" | "new-prompt" | "get-started" | "connect"
 
 export interface TourStepSpec {
   target?: TourTarget
@@ -50,6 +50,11 @@ export const TOUR_STEPS: TourStepSpec[] = [
     target: "new-prompt", missing: "skip",
     title: "Save your own",
     body: "Something you ask AI a lot? Save it here. We'll tell you if your team already has one.",
+  },
+  {
+    target: "get-started", missing: "skip",
+    title: "Bring your team in",
+    body: "Add a few prompts, invite your team with a link, and connect your AI app. This list ticks itself off as you go.",
   },
   {
     target: "connect", missing: "center",

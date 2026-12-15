@@ -82,6 +82,15 @@ class PromptWrite(BaseModel):
     dismissed: list[str] = Field(default_factory=list, max_length=100)
 
 
+OUTSIDE_SHARING_OFF = "Sharing outside your company is off. An admin can turn it on on the Team page."
+
+
+def _outside_sharing_allowed(visibility: str, user: dict) -> None:
+    """Sharing with everyone needs the company's "share outside" switch (0020)."""
+    if visibility == "public" and not store.community_on(_org(user)):
+        raise HTTPException(status_code=403, detail=OUTSIDE_SHARING_OFF)
+
+
 class PublishRequest(BaseModel):
     # Sharing goes to the team or to everyone; "private" isn't sharing (it would
     # mark the prompt published, which shows it to the whole team).
@@ -287,6 +296,65 @@ def save_new_prompt(req: PromptWrite, user: dict, with_matches: bool = True) -> 
     return out
 
 
+# ── starter packs: the old Arceo Library, copied in only on request ───────
+
+STARTER_ORG = "arceo-library"   # seed.LIBRARY_ORG; unpublished 2026-12-14, so never in anyone's library
+STARTER_ADD_MAX = 40
+
+
+@router.get("/starters")
+def list_starters(user: dict = Depends(get_current_user)):
+    """The starter prompts a team can copy in, by kind of work. Titles, one line and
+    a cost line only: the text is read when they're added."""
+    from .team_router import _as_system
+    with _as_system(), get_db() as conn:
+        rows = conn.execute(
+            "SELECT id, title, description, use_case, cost_summary, model FROM prompts WHERE org_id = %s "
+            "ORDER BY use_case, title", (STARTER_ORG,)).fetchall()
+    groups: dict[str, list] = {}
+    for r in rows:
+        h = store.hydrate(r)
+        groups.setdefault(h.get("use_case") or "Other", []).append({
+            "id": h["id"], "title": h["title"], "description": h.get("description"),
+            "cost_summary": store.slim_cost_summary(h.get("cost_summary"), h.get("model")),
+        })
+    return {"groups": [{"use_case": k, "prompts": v} for k, v in groups.items()]}
+
+
+class StarterAdd(BaseModel):
+    ids: list[str] = Field(..., min_length=1, max_length=STARTER_ADD_MAX)
+
+
+@router.post("/starters/add")
+def add_starters(req: StarterAdd, user: dict = Depends(get_current_user)):
+    """Copy starter prompts into the caller's company as their own drafts (they share
+    them when they're ready). Picking the same one twice makes one copy."""
+    _require_editor(user)
+    from .team_router import _as_system
+    with _as_system(), get_db() as conn:
+        rows = conn.execute("SELECT * FROM prompts WHERE org_id = %s AND id = ANY(%s)",
+                            (STARTER_ORG, list(dict.fromkeys(req.ids)))).fetchall()
+    if not rows:
+        raise HTTPException(status_code=404, detail="Those starter prompts aren't available.")
+    ts, made = store.now(), []
+    with get_db() as conn:
+        name = store.display_name(conn, user)
+        for src in rows:
+            src = store.hydrate(src)
+            pid = store.new_id("pr")
+            store.insert_prompt(conn, {
+                "id": pid, "org_id": _org(user), "author_id": user.get("sub"), "author_name": name,
+                "title": src["title"], "description": src.get("description"), "use_case": src.get("use_case"),
+                "body": src["body"], "variables": src.get("variables"), "tools": src.get("tools"),
+                "expected_output_tokens": src.get("expected_output_tokens"), "model": src.get("model"),
+                "cost_summary": src.get("cost_summary"), "danger_summary": src.get("danger_summary"),
+                "created_at": ts, "updated_at": ts,
+            })
+            made.append(pid)
+    similarity.invalidate()
+    return {"ids": made}
+
+
 @router.get("/{prompt_id}")
 def get_prompt(prompt_id: str, user: dict = Depends(get_current_user)):
     p = store.get_prompt(prompt_id, _org(user))
@@ -368,6 +436,7 @@ def publish_prompt(prompt_id: str, req: PublishRequest, user: dict = Depends(get
     """
     _require_editor(user)
     p = _owned(prompt_id, user)
+    _outside_sharing_allowed(req.visibility, user)
     _, _, reliability = qa.latest_measurements(prompt_id, _org(user))
     if p.get("reliability") is None:
         reliability = None  # the text changed since that test run

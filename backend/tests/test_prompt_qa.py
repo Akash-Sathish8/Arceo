@@ -10,6 +10,10 @@ from prompts import qa
 from prompts.danger import score_danger
 from prompts.template import VariableSpec
 
+# Written for the public library: both companies share outside (see conftest.community_everywhere).
+pytestmark = pytest.mark.usefixtures("community_everywhere")
+
+
 BODY = "Summarize the client email below in 3 bullets.\n{{email}}"
 
 

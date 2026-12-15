@@ -21,6 +21,9 @@ import ErrorState from "@/components/shared/ErrorState"
 import { Button } from "@/components/ui/Button"
 import { Input } from "@/components/ui/Input"
 import SendButton from "@/components/prompts/SendButton"
+import GetStarted from "@/components/prompts/GetStarted"
+import StarterPicker from "@/components/prompts/StarterPicker"
+import { useWorkspaceStore } from "@/store/workspace"
 import { startPromptsTour, tourSeen } from "@/components/prompts/PromptsTour"
 import { CARD, FIELD, PAGE_PAD, Pill, SegControl } from "@/components/prompts/ui"
 import { listPrompts, type PromptListItem } from "@/lib/promptsApi"
@@ -113,6 +116,13 @@ export default function PromptLibrary() {
   const [useCase, setUseCase] = useState<string | null>(null)
   const [sort, setSort] = useState<Sort>("recent")
   const mobile = useIsMobile()
+  const [starters, setStarters] = useState(false)
+  // Community only when this company shares outside itself (Team page switch, off by default).
+  const community = useWorkspaceStore((s) => s.community)
+  const loadWorkspace = useWorkspaceStore((s) => s.load)
+  useEffect(() => { if (community === null) loadWorkspace() }, [community, loadWorkspace])
+  const scopes = community ? SCOPES : SCOPES.filter((o) => o.value !== "public")
+  useEffect(() => { if (community === false && scope === "public") setScope("all") }, [community, scope])
 
   useEffect(() => {
     let live = true
@@ -143,9 +153,12 @@ export default function PromptLibrary() {
   // First visit: the tour, once the prompts are on screen (one of its steps points at a card).
   const userId = getUser()?.id
   const [tourDone, setTourDone] = useState(() => tourSeen(userId))
-  // The tour ends on a real first step: open a prompt if there is one, else write one.
+  // The tour ends on a real first step: open a prompt if there is one; on a new
+  // company's empty library the admin goes to the "Get your team started" list.
+  const admin = getUser()?.role === "admin"
   const finish = shown[0]
     ? { label: "Try one now", go: () => navigate(`/prompts/${shown[0].id}`) }
+    : admin ? { label: "Get started", go: () => document.getElementById("get-started")?.scrollIntoView({ behavior: "smooth", block: "start" }) }
     : canWrite ? { label: "Add your first prompt", go: () => navigate("/prompts/new") } : { label: "Done", go: () => {} }
   const runTour = () => { setTourDone(true); startPromptsTour({ userId, doneLabel: finish.label, onFinish: finish.go }) }
   useEffect(() => {
@@ -170,7 +183,7 @@ export default function PromptLibrary() {
       />
 
       <div style={{ display: "flex", gap: 12, alignItems: "center", flexWrap: "wrap", marginBottom: 12 }}>
-        <SegControl options={SCOPES} value={scope} onChange={setScope} />
+        <SegControl options={scopes} value={scope} onChange={setScope} />
         <div style={{ flex: "1 1 220px", maxWidth: 420 }} data-tour="search">
           <Input icon={<Search size={14} />} placeholder="What do you want to do? e.g. fix a bug, sum up an email" aria-label="Search prompts"
             value={q} onChange={(e) => setQ(e.target.value)} />
@@ -204,6 +217,9 @@ export default function PromptLibrary() {
         </div>
       )}
 
+      <GetStarted libraryCount={scope === "all" && !searching ? (items?.length ?? 0) : 0} onStarters={() => setStarters(true)} reload={reload} />
+      {starters && <StarterPicker onClose={() => setStarters(false)} onAdded={() => setReload((n) => n + 1)} />}
+
       {error ? (
         <ErrorState message={error} onRetry={() => setReload((n) => n + 1)} />
       ) : items === null ? (
@@ -217,7 +233,12 @@ export default function PromptLibrary() {
           body={searching ? (canWrite ? "Try fewer or different words, or write your own." : "Try fewer or different words.") : items.length ? "Try another category." :
             !canWrite ? "When your team saves prompts, they'll show up here." :
             <>Save something you ask an AI to do every week, and your whole team can use it. Not sure where to start? <Link to="/prompts/new?example=1">Try an example</Link>.</>}
-          action={items.length && !searching || !canWrite ? undefined : <Button onClick={() => navigate("/prompts/new")}>New prompt</Button>}
+          action={items.length && !searching || !canWrite ? undefined : (
+            <span style={{ display: "inline-flex", gap: 8, flexWrap: "wrap", justifyContent: "center" }}>
+              <Button onClick={() => navigate("/prompts/new")}>New prompt</Button>
+              {!searching && scope !== "public" && <Button variant="secondary" onClick={() => setStarters(true)}>Add a few to start</Button>}
+            </span>
+          )}
         />
       ) : (
         <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(min(100%, 280px), 1fr))", gap: 12 }}>

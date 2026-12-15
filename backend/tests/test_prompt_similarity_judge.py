@@ -21,6 +21,10 @@ from prompts import similarity as S
 from prompts import similarity_judge as J
 from tests.prompt_helpers import signup
 
+# Written for the public library: both companies share outside (see conftest.community_everywhere).
+pytestmark = pytest.mark.usefixtures("community_everywhere")
+
+
 REAL_CALL_MODEL = J.call_model      # the autouse fixture stubs these; two tests check the real ones
 REAL_RESOLVE_KEY = J.resolve_key
 JARGON = ("token", "qa", "red team", "inject", "probe", "jailbreak", "fork", "llm", "api", "per run")

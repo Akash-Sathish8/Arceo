@@ -238,6 +238,18 @@ export default function PromptsConnect() {
             ))}
           </ol>
 
+          {(tab === "claude" || tab === "chatgpt") && (
+            <div style={{ marginTop: 14, borderTop: "1px solid var(--line-soft)", paddingTop: 12 }}>
+              <h3 style={{ fontSize: "var(--fs-body)", fontWeight: 600, margin: "0 0 4px", color: "var(--ink-900)" }}>Set it up for your whole company</h3>
+              <p style={{ ...small, margin: 0, lineHeight: 1.5 }}>
+                {tab === "claude"
+                  ? "On Claude Team or Enterprise, an owner adds Arceo once: Organization settings, then Connectors, then Add a custom connector with this address. Everyone else then finds Arceo under Connectors and clicks Connect."
+                  : "On ChatGPT Business or Enterprise, a workspace admin adds Arceo once from the Admin Console (Apps or Plugins) with this address, and publishes it to the workspace. Everyone else then connects it."}
+                {" "}Each person signs in with the Arceo account they joined your team with, so they see your team's prompts.
+              </p>
+            </div>
+          )}
+
           {tab === "coding" && (
             <div style={{ maxWidth: 640, marginTop: 10 }}>
               <CopyLine text={claudeCodeAdd(url)} label="Copy the Claude Code line" />

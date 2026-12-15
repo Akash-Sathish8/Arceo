@@ -27,7 +27,7 @@ export default function ConnectAllow() {
   useEffect(() => {
     if (!isLoggedIn()) {
       rememberAfterLogin(`/connect/allow?request=${id}`)
-      navigate("/login?for=prompts", { replace: true })
+      navigate("/login?for=prompts&mode=signin", { replace: true })
       return
     }
     if (!id) { setError("This link is missing a part. Start again from your AI app."); return }

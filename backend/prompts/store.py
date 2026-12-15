@@ -150,6 +150,20 @@ def _slim(row: dict) -> dict:
     return row
 
 
+def community_on(org_id: Optional[str]) -> bool:
+    """Whether this company shares with, and sees prompts from, other companies.
+
+    Off by default (organizations.community_sharing, 0020): a company's prompts stay
+    inside it, and other companies' public prompts don't show in its library, search,
+    Send or AI-app tools. No org (the signed-out website and share pages) = public view.
+    """
+    if not org_id:
+        return True
+    with get_db() as conn:
+        row = conn.execute("SELECT community_sharing FROM organizations WHERE id = %s", (org_id,)).fetchone()
+    return bool(row and row["community_sharing"])
+
+
 def list_prompts(org_id: str, scope: str, q: Optional[str], use_case: Optional[str],
                  limit: int = 100, ids: Optional[list[str]] = None) -> list[dict]:
     """Rows for a list of cards. cost_summary is the slim card version
@@ -162,6 +176,11 @@ def list_prompts(org_id: str, scope: str, q: Optional[str], use_case: Optional[s
         where.append("p.id = ANY(%s)")
         args.append(list(ids))
     rule, rule_args = draft_rule()
+    if scope != "mine" and org_id and not community_on(org_id):
+        # Sharing outside the company is off: the public library isn't theirs to see.
+        if scope == "public":
+            return []
+        scope = "mine"
     if scope == "mine":
         where.append(f"p.org_id = %s AND {rule}")
         args += [org_id, *rule_args]
@@ -200,6 +219,8 @@ def get_prompt(prompt_id: str, org_id: Optional[str]) -> Optional[dict]:
             return out
         if row["visibility"] != "public" or row["status"] != "published":
             return None
+        if org_id and row["org_id"] != org_id and not community_on(org_id):
+            return None   # this company doesn't see other companies' prompts
         ver = conn.execute("SELECT * FROM prompt_versions WHERE prompt_id = %s AND version = %s",
                            (prompt_id, row["published_version"])).fetchone()
     out = hydrate(row)

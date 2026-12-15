@@ -65,6 +65,8 @@ def _get(conn, wf_id: str, org_id: Optional[str]) -> Optional[dict]:
     owned = bool(org_id) and row["org_id"] == org_id and store.can_see_draft(row)
     if not owned and not (row["visibility"] == "public" and row["status"] == "published"):
         return None
+    if not owned and org_id and row["org_id"] != org_id and not store.community_on(org_id):
+        return None   # this company doesn't see other companies' workflows
     row = dict(row)
     # The last run's outputs can carry pasted content: owner-only, decrypted here.
     last_raw = encryption.read(row, "last_run") if owned else None
@@ -87,6 +89,10 @@ def score(spec: WorkflowSpec, user: dict = Depends(get_current_user)):
 @router.get("")
 def list_workflows(scope: Literal["all", "mine", "public"] = "all", user: dict = Depends(get_current_user)):
     drafts, dargs = store.draft_rule(alias="")
+    if scope != "mine" and not store.community_on(_org(user)):
+        if scope == "public":
+            return {"workflows": []}
+        scope = "mine"   # sharing outside the company is off
     where = {"mine": f"(org_id = %s AND {drafts})", "public": store.PUBLIC_PRED,
              "all": f"((org_id = %s AND {drafts}) OR ({store.PUBLIC_PRED}))"}[scope]
     args = () if scope == "public" else (_org(user), *dargs)
@@ -166,6 +172,9 @@ def publish_workflow(wf_id: str, req: WorkflowPublish, user: dict = Depends(get_
     """Share a workflow. Community sharing needs every step's prompt to be public
     itself, or readers would see a workflow whose steps they can't open."""
     _require_editor(user)
+    if req.visibility == "public" and not store.community_on(_org(user)):
+        from .router import OUTSIDE_SHARING_OFF
+        raise HTTPException(status_code=403, detail=OUTSIDE_SHARING_OFF)
     with get_db() as conn:
         wf = _get(conn, wf_id, _org(user))
     if not wf or not wf["owned"]:
