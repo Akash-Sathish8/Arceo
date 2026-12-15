@@ -15,7 +15,7 @@ import { Button } from "@/components/ui/Button"
 import { CARD, EYEBROW, FIELD, PAGE_PAD, Pill } from "@/components/prompts/ui"
 import { getUser } from "@/lib/api"
 import {
-  createLink, getCompany, joinUrl, renameCompany, listLinks, listMembers, makeResetLink, removeMember, restoreMember, revokeLink, setRole, setSharing,
+  createLink, emailInvites, emailOn, getCompany, joinUrl, renameCompany, listLinks, listMembers, makeResetLink, removeMember, restoreMember, revokeLink, setRole, setSharing,
   type LinkRole, type Member, type TeamLink,
 } from "@/lib/teamApi"
 import { useWorkspaceStore } from "@/store/workspace"
@@ -57,6 +57,10 @@ export default function PromptsTeam() {
   const [size, setSize] = useState<25 | 100 | 250>(25)
   const [days, setDays] = useState<7 | 30>(7)
   const [domain, setDomain] = useState("")
+  const [mailOn, setMailOn] = useState(false)
+  const [emails, setEmails] = useState("")
+  const [mailNote, setMailNote] = useState<string | null>(null)
+  useEffect(() => { void emailOn().then(setMailOn) }, [])
   const [fresh, setFresh] = useState<string | null>(null)
   const [reset, setReset] = useState<{ id: string; url: string; email: string } | null>(null)
   const [removing, setRemoving] = useState<string | null>(null)
@@ -82,6 +86,21 @@ export default function PromptsTeam() {
     const l = await createLink(role, { maxUses: size, days, emailDomain: domain })
     setFresh(joinUrl(l.token!))
     copy(joinUrl(l.token!), "Invite link copied")
+    refresh()
+  })
+
+  // Paste a list (commas, spaces or new lines); one link for the batch, sized to it.
+  const sendEmails = () => run("mail", async () => {
+    const list = emails.split(/[\s,;]+/).map((e) => e.trim()).filter(Boolean)
+    if (!list.length) return
+    const r = await emailInvites(list, role, { days, emailDomain: domain })
+    const bits = [`Sent ${r.sent}.`]
+    if (r.skipped.length) bits.push(`${r.skipped.length} already here.`)
+    if (r.invalid.length) bits.push(`Check: ${r.invalid.slice(0, 3).join(", ")}${r.invalid.length > 3 ? "…" : ""}`)
+    if (r.failed.length) bits.push(`Didn't send: ${r.failed.slice(0, 3).join(", ")}${r.failed.length > 3 ? "…" : ""}`)
+    setMailNote(bits.join(" "))
+    toast(r.sent ? `Invites sent: ${r.sent}` : "Nothing sent", r.sent ? undefined : "error")
+    if (r.sent) setEmails("")
     refresh()
   })
 
@@ -143,6 +162,20 @@ export default function PromptsTeam() {
             </label>
           </div>
         </details>
+        {mailOn && (
+          <details style={{ marginTop: 10 }}>
+            <summary style={{ cursor: "pointer", fontSize: "var(--fs-small)", color: "var(--ink-700)" }}>Email invites</summary>
+            <div style={{ display: "flex", flexDirection: "column", gap: 8, marginTop: 10, maxWidth: 560 }}>
+              <textarea aria-label="Emails to invite" placeholder="Paste emails" rows={4} value={emails}
+                onChange={(e) => setEmails(e.target.value)} style={{ ...FIELD, height: "auto", padding: "10px 12px", resize: "vertical" }} />
+              <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
+                <Button variant="secondary" loading={busy === "mail"} disabled={!emails.trim()} onClick={sendEmails}>Send invites</Button>
+                <span style={{ fontSize: "var(--fs-small)", color: "var(--ink-500)" }}>Uses the role and options above.</span>
+              </div>
+              {mailNote && <p role="status" style={{ ...P, margin: 0 }}>{mailNote}</p>}
+            </div>
+          </details>
+        )}
         {fresh && <FreshLink url={fresh} note="Copied. Shown once." />}
         {live.length > 0 && (
           <div style={{ marginTop: 16 }}>

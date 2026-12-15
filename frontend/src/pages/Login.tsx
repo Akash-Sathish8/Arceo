@@ -4,6 +4,7 @@ import { useNavigate } from 'react-router-dom'
 import { Shield, ArrowRight, ArrowLeft, Check, Eye, EyeOff, AlertCircle } from 'lucide-react'
 import { apiFetch, setToken, setUser } from '@/lib/api'
 import { toast } from '@/components/shared/Toast'
+import { emailOn } from '@/lib/teamApi'
 import type { User } from '@/lib/types'
 
 // ── Types ──────────────────────────────────────────────────────────────────
@@ -326,6 +327,8 @@ const primaryBtnClass =
 
 export default function Login() {
   const [step, setStep] = useState<0 | 1 | 2>(0)
+  const [mailOn, setMailOn] = useState(false)
+  useEffect(() => { void emailOn().then(setMailOn) }, [])
   const [selectedTypes, setSelectedTypes] = useState<AgentTypeId[]>([])
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
@@ -698,6 +701,11 @@ export default function Login() {
           >
             {loading ? 'Signing in...' : 'Sign in'}
           </button>
+          {mailOn && (
+            <a href="/login?for=prompts&mode=forgot" style={{ display: 'block', textAlign: 'center', marginTop: '12px', fontSize: '13px', color: '#6b7280', fontFamily: dmSans }}>
+              Forgot password?
+            </a>
+          )}
         </form>
 
         {/* Sign up link */}

@@ -67,6 +67,16 @@ export const createLink = (role: LinkRole, o: LinkOptions = {}) =>
     method: "POST",
     body: JSON.stringify({ role, note: o.note || null, days: o.days ?? 7, max_uses: o.maxUses ?? 25, email_domain: o.emailDomain?.trim() || null }),
   })
+export interface EmailInviteResult { sent: number; failed: string[]; skipped: string[]; invalid: string[] }
+export const emailInvites = (emails: string[], role: LinkRole, o: { days?: 7 | 30; emailDomain?: string } = {}) =>
+  apiFetch<EmailInviteResult>("/api/team/invite-emails", {
+    method: "POST",
+    body: JSON.stringify({ emails, role, days: o.days ?? 7, email_domain: o.emailDomain?.trim() || null }),
+  })
+/** Whether the server sends email (forgot password, emailed invites). */
+export const emailOn = () => apiFetch<{ on: boolean }>("/api/auth/email", { skipLogoutOn401: true }).then((r) => r.on).catch(() => false)
+export const forgotPassword = (email: string) =>
+  apiFetch<{ ok: boolean }>("/api/auth/forgot", { method: "POST", skipLogoutOn401: true, body: JSON.stringify({ email }) })
 export const setRole = (id: string, role: Member["role"]) =>
   apiFetch<{ id: string; role: Member["role"] }>(`/api/team/${encodeURIComponent(id)}/role`, { method: "PUT", body: JSON.stringify({ role }) })
 export const revokeLink = (id: string) =>
