@@ -345,6 +345,10 @@ def test_workflow_runs_steps_in_order_and_keeps_last_run_private(client, two_org
 
 def test_creator_profile_counts_comparison_wins(client, fake):
     host, p1, p2, voter = (signup(client, f"cw-{i}-{uuid.uuid4().hex[:6]}@example.com") for i in range(4))
+    # Cross-company comparisons need every company's sharing switch on (0021).
+    from tests.prompt_helpers import share_outside
+    for p in (host, p1, p2, voter):
+        share_outside(p["org_id"])
     b = client.post("/api/battles", headers=host["headers"], json={
         "title": "t", "task": "x", "model": "claude-haiku-4-5", "inputs": [{"values": {"product": "a"}}]}).json()
     e1 = client.post(f"/api/battles/{b['id']}/entries", headers=p1["headers"], json={"body": "A {{product}}"}).json()

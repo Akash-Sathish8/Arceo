@@ -3,7 +3,7 @@
  * the "share outside the company" switch, and starter packs.
  */
 
-import { apiFetch } from "@/lib/api"
+import { API_BASE, apiFetch, getToken, logout } from "@/lib/api"
 import type { User } from "@/lib/types"
 
 export type LinkRole = "editor" | "viewer"
@@ -19,6 +19,8 @@ export interface TeamLink {
   use_count: number
   max_uses: number
   state: "active" | "off" | "expired" | "full"
+  /** Only emails at this domain can join with it. */
+  email_domain?: string | null
   /** Only in the create response: the link can't be shown again. */
   token?: string
 }
@@ -39,6 +41,7 @@ export interface LinkInfo {
   invited_by: string | null
   role: LinkRole | null
   email?: string | null
+  email_domain?: string | null
   signed_in_as?: string
   already_member?: boolean
   can_move?: boolean
@@ -58,8 +61,38 @@ export const removeMember = (id: string) => apiFetch<unknown>(`/api/team/${encod
 export const restoreMember = (id: string) => apiFetch<unknown>(`/api/team/${encodeURIComponent(id)}/restore`, { method: "POST" })
 
 export const listLinks = () => apiFetch<{ links: TeamLink[] }>("/api/team/links").then((r) => r.links)
-export const createLink = (role: LinkRole, note?: string) =>
-  apiFetch<TeamLink>("/api/team/links", { method: "POST", body: JSON.stringify({ role, note: note || null }) })
+export interface LinkOptions { days?: 7 | 30; maxUses?: 25 | 100 | 250; emailDomain?: string; note?: string }
+export const createLink = (role: LinkRole, o: LinkOptions = {}) =>
+  apiFetch<TeamLink>("/api/team/links", {
+    method: "POST",
+    body: JSON.stringify({ role, note: o.note || null, days: o.days ?? 7, max_uses: o.maxUses ?? 25, email_domain: o.emailDomain?.trim() || null }),
+  })
+export interface EmailInviteResult { sent: number; failed: string[]; skipped: string[]; invalid: string[] }
+export const emailInvites = (emails: string[], role: LinkRole, o: { days?: 7 | 30; emailDomain?: string } = {}) =>
+  apiFetch<EmailInviteResult>("/api/team/invite-emails", {
+    method: "POST",
+    body: JSON.stringify({ emails, role, days: o.days ?? 7, email_domain: o.emailDomain?.trim() || null }),
+  })
+/** Whether the server sends email (forgot password, emailed invites). */
+export const emailOn = () => apiFetch<{ on: boolean }>("/api/auth/email", { skipLogoutOn401: true }).then((r) => r.on).catch(() => false)
+export const forgotPassword = (email: string) =>
+  apiFetch<{ ok: boolean }>("/api/auth/forgot", { method: "POST", skipLogoutOn401: true, body: JSON.stringify({ email }) })
+/** Download the company's data (admin). JSON: everything; CSV: the prompts. */
+export async function downloadExport(format: "json" | "csv"): Promise<void> {
+  const res = await fetch(`${API_BASE}/api/team/export?format=${format}`, { headers: { Authorization: `Bearer ${getToken() ?? ""}` } })
+  if (!res.ok) throw new Error(res.status === 403 ? "Admins only." : "Couldn't export. Try again.")
+  const name = /filename="([^"]+)"/.exec(res.headers.get("content-disposition") ?? "")?.[1] ?? `arceo-export.${format}`
+  const url = URL.createObjectURL(await res.blob())
+  const a = Object.assign(document.createElement("a"), { href: url, download: name })
+  document.body.appendChild(a); a.click(); a.remove()
+  setTimeout(() => URL.revokeObjectURL(url), 1000)
+}
+/** Deletes the company, then signs out (the account is gone with it). */
+export const deleteCompany = (confirm: string) =>
+  apiFetch<{ deleted: boolean }>("/api/team/company/delete", { method: "POST", body: JSON.stringify({ confirm }) })
+    .then(() => logout())
+export const setRole = (id: string, role: Member["role"]) =>
+  apiFetch<{ id: string; role: Member["role"] }>(`/api/team/${encodeURIComponent(id)}/role`, { method: "PUT", body: JSON.stringify({ role }) })
 export const revokeLink = (id: string) =>
   apiFetch<unknown>(`/api/team/links/${encodeURIComponent(id)}/revoke`, { method: "POST" })
 export const makeResetLink = (userId: string) =>

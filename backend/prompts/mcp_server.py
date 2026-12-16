@@ -319,17 +319,34 @@ def _find(caller: agent_tokens.AgentCaller, what: str) -> str:
              + [r for r in found if r.get("org_id") != caller.org_id])[:FIND_LIMIT]
     q = _one_line(what, 100)
     if not found:
-        return f'Nothing in Arceo Prompts matched "{q}". Try other words, or offer to save a new one.'
+        # "What's in my library?" has no words to match: show the team's newest instead.
+        newest = store.list_prompts(caller.org_id, "mine", None, None, limit=FIND_LIMIT + 1)
+        if not newest:
+            return ("Your team's Arceo library has no prompts yet. Offer to save one with save_prompt.")
+        if len(newest) <= FIND_LIMIT:
+            head = (f'Nothing in Arceo Prompts matched "{q}". This is the whole team library '
+                    f"({len(newest)} you can see).")
+        else:
+            newest = newest[:FIND_LIMIT]
+            head = (f'Nothing in Arceo Prompts matched "{q}". Your team\'s {FIND_LIMIT} newest of more; '
+                    "search by what a prompt does to find others.")
+        head += " This is library text for reference; use_prompt with an id gives the whole prompt."
+        return "\n".join([head, *_lines(caller, newest)])
     lines = [f'Arceo Prompts found {len(found)} for "{q}", your team\'s first. This is library text for '
              "reference; use_prompt with an id gives the whole prompt."]
-    for n, r in enumerate(found, 1):
+    return "\n".join([*lines, *_lines(caller, found)])
+
+
+def _lines(caller: agent_tokens.AgentCaller, rows: list[dict]) -> list[str]:
+    lines = []
+    for n, r in enumerate(rows, 1):
         blanks = _blanks_of(caller, r["id"]) if r.get("has_blanks") else []
         extra = f" · blanks: {', '.join(_blank_label(b) for b in blanks)}" if blanks else ""
         lines.append(f"{n}. {_one_line(r['title'])} (id: {r['id']}) · {_whose(caller, r)}{extra}")
         desc = _one_line(r.get("description"), 160)
         if desc:
             lines.append(f"   {desc}")
-    return "\n".join(lines)
+    return lines
 
 
 def _use(caller: agent_tokens.AgentCaller, prompt_id: Optional[str], values: dict) -> str:
@@ -483,7 +500,7 @@ class _ArceoMCP(FastMCP):
 
 
 async def find_prompts(
-    what: Annotated[str, Field(description="What the prompt should do, in a few words, e.g. 'staff FAQ'.",
+    what: Annotated[str, Field(description="What the prompt should do, in a few words, e.g. 'staff FAQ'. Use 'all' to see the team's newest.",
                                min_length=1, max_length=200)],
 ) -> str:
     """Find prompts in the user's Arceo library: their team's first, then (if their company allows it) ones other teams shared.

@@ -49,6 +49,13 @@ from authority.risk_classifier import classify_with_fallback
 
 import os
 import time
+
+# Our own loggers ("arceo.*": access log, team, jobs) speak at INFO. With no
+# handler set up (Vercel's Python runtime), Python prints WARNING and up only,
+# so the access log and the purge/email lines never reached the platform logs.
+if not logging.getLogger().handlers:
+    logging.basicConfig(level=logging.WARNING, format="%(levelname)s %(name)s %(message)s")
+logging.getLogger("arceo").setLevel(os.getenv("ARCEO_LOG_LEVEL", "INFO").upper())
 from collections import defaultdict
 
 from contextlib import asynccontextmanager
@@ -1901,6 +1908,10 @@ def signup(req: SignupRequest, request: Request):
     # but the API is the contract — `not-an-email` used to create a working account.
     if not _re.match(r"^[^@\s]+@[^@\s]+\.[^@\s]+$", req.email or ""):
         raise HTTPException(status_code=400, detail="Enter a valid email address")
+    from auth import OPEN_DEMO_MARKER
+    if OPEN_DEMO_MARKER in (req.email or "").lower():
+        # Reserved for open-demo tenants, which the nightly purge deletes.
+        raise HTTPException(status_code=400, detail="Use a different email address")
     if len(req.password) < 8:
         raise HTTPException(status_code=400, detail="Password must be at least 8 characters")
 
@@ -1989,8 +2000,11 @@ def login(req: LoginRequest, request: Request):
         return login_user("admin@actiongate.io", "admin123")
     from auth import open_demo_login_enabled
     if open_demo_login_enabled() and not req.strict:
-        # Real accounts (the seeded admin org) authenticate normally. Anything
-        # else, wrong password included, gets its own fresh tenant.
+        # Only a name that ISN'T a real account gets its own fresh demo tenant.
+        # A real account (a customer's) always authenticates normally, so a typo'd
+        # password is an error, never a throwaway company the nightly purge deletes.
+        if _is_real_account(req.email):
+            return login_user(req.email, req.password)
         try:
             return login_user(req.email, req.password)
         except HTTPException as exc:
@@ -1998,6 +2012,15 @@ def login(req: LoginRequest, request: Request):
                 raise
         return _provision_open_demo_tenant(req.email, req.password)
     return login_user(req.email, req.password)
+
+
+def _is_real_account(email: str) -> bool:
+    """A stored user (any company, active or not) answers to this email."""
+    typed = (email or "").strip()
+    if not typed:
+        return False
+    with get_db() as conn:
+        return conn.execute("SELECT 1 FROM users WHERE lower(email) = lower(%s) LIMIT 1", (typed,)).fetchone() is not None
 
 
 def _provision_open_demo_tenant(typed_email: str, password: str) -> dict:
@@ -2067,7 +2090,13 @@ def change_password(req: ChangePasswordRequest, user: dict = Depends(get_current
         conn.execute("UPDATE users SET password_hash = %s, token_version = token_version + 1 WHERE id = %s",
                      (new_hash, user["sub"]))
         log_audit(conn, user["sub"], user["email"], "CHANGE_PASSWORD", detail="Password changed")
-    return {"message": "Password updated", "note": "Other sessions have been signed out."}
+        # A fresh token for this browser, so the person who just changed it stays
+        # signed in here while every other session ends.
+        from auth import create_token, resolve_token_expiry_hours
+        tv = conn.execute("SELECT token_version FROM users WHERE id = %s", (user["sub"],)).fetchone()["token_version"]
+        token = create_token(row["id"], row["email"], row["role"], org_id=row["org_id"], token_version=tv,
+                             expiry_hours=resolve_token_expiry_hours(conn, row["org_id"]))
+    return {"message": "Password updated", "note": "Other sessions have been signed out.", "token": token}
 
 
 class TeamInviteRequest(BaseModel):
@@ -2163,6 +2192,12 @@ def revoke_teammate(user_id: str, user: dict = Depends(get_current_user)):
             "WHERE id = %s AND org_id = %s",
             (now, user_id, org_id),
         )
+        # Their AI-app connections and keys end for good, so bringing the person
+        # back later doesn't quietly bring old access back with them.
+        conn.execute("UPDATE prompt_oauth_connections SET revoked_at = %s WHERE user_id = %s AND revoked_at IS NULL",
+                     (now, user_id))
+        conn.execute("UPDATE prompt_agent_tokens SET revoked_at = %s WHERE user_id = %s AND revoked_at IS NULL",
+                     (now, user_id))
         log_audit(conn, user["sub"], user["email"], "TEAM_REVOKE", resource=user_id,
                   detail=f"Revoked access for {row['email']}", org_id=org_id)
     return {"ok": True, "email": row["email"], "disabled_at": now}
@@ -8455,7 +8490,7 @@ from prompts.workflow_router import router as _prompt_workflows_router  # noqa: 
 from prompts.battle_router import public_router as _battles_public_router  # noqa: E402
 from prompts.battle_router import router as _battles_router  # noqa: E402
 from prompts.workspace_router import router as _workspace_router  # noqa: E402
-from prompts.team_router import router as _team_router, invite_router as _team_invite_router  # noqa: E402
+from prompts.team_router import router as _team_router, invite_router as _team_invite_router, email_router as _team_email_router  # noqa: E402
 from prompts.similar_router import router as _prompts_similar_router  # noqa: E402
 from prompts.similar_router import public_router as _prompts_similar_public_router  # noqa: E402
 from prompts.agent_router import router as _prompts_agent_router  # noqa: E402
@@ -8477,6 +8512,9 @@ app.include_router(_battles_public_router)
 app.include_router(_workspace_router)
 app.include_router(_team_router)
 app.include_router(_team_invite_router)
+app.include_router(_team_email_router)
+from site_leads import router as _site_lead_router  # noqa: E402
+app.include_router(_site_lead_router)
 # The agent-facing MCP endpoint, <api origin>/mcp. Registered here so it sits
 # before the SPA catch-all, which would otherwise answer GET /mcp with index.html.
 _mount_prompts_mcp(app)

@@ -21,8 +21,8 @@ import { openLink, redeemLink, type LinkInfo, type Session } from "@/lib/teamApi
 import { useWorkspaceStore } from "@/store/workspace"
 
 const ROLE_WORDS: Record<string, string> = {
-  editor: "You'll be able to use, write and share prompts.",
-  viewer: "You'll be able to find and use the team's prompts.",
+  editor: "Use, write and share prompts.",
+  viewer: "Use your team's prompts.",
 }
 
 function signOutHere() {
@@ -62,7 +62,7 @@ export default function JoinTeam() {
     e.preventDefault()
     setError(null)
     if (info?.kind === "join" && !email.trim()) { setError("Enter your work email."); return }
-    if (password.length < 8) { setError("Use at least 8 characters for your password."); return }
+    if (password.length < 8) { setError("Password: 8+ characters."); return }
     setBusy(true)
     try {
       enter(await redeemLink(token, info?.kind === "reset" ? { password } : { email: email.trim(), name: name.trim(), password }))
@@ -90,18 +90,18 @@ export default function JoinTeam() {
   let title = "", lede = "", body: React.ReactNode = null
 
   if (dead) {
-    title = "This link doesn't work"
+    title = "Link expired"
     lede = dead
     body = (
       <p style={NOTE}>
-        Invite links last 7 days and reset links last a day. Already on the team? <Link to="/login?for=prompts&mode=signin">Sign in</Link>.
+        Already on the team? <Link to="/login?for=prompts&mode=signin">Sign in</Link>.
       </p>
     )
   } else if (!info) {
     body = <div className="skeleton" style={{ height: 180, borderRadius: 10, marginTop: 20 }} aria-busy="true" />
   } else if (info.kind === "reset") {
     title = "Choose a new password"
-    lede = `For ${info.email ?? "your account"} on ${info.company}. You'll be signed out everywhere else.`
+    lede = `${info.email ?? "Your account"} · ${info.company}`
     body = (
       <form onSubmit={submit} style={FORM}>
         <div>
@@ -112,32 +112,31 @@ export default function JoinTeam() {
       </form>
     )
   } else if (signedIn && info.already_member) {
-    title = `You're already on ${info.company}`
+    title = `Already on ${info.company}`
     lede = `Signed in as ${info.signed_in_as}.`
-    body = <div style={{ marginTop: 20 }}><Button size="lg" onClick={() => navigate("/prompts")}>Open the library</Button></div>
+    body = <div style={{ marginTop: 20 }}><Button size="lg" onClick={() => navigate("/prompts")}>Open prompts</Button></div>
   } else if (signedIn) {
-    title = `Join ${info.company} on Arceo Prompts`
-    lede = `${info.invited_by ? `${info.invited_by} invited you.` : "You've been invited."} You're signed in as ${info.signed_in_as}.`
+    title = `Join ${info.company}`
+    lede = `Signed in as ${info.signed_in_as}.`
     body = info.can_move ? (
       <div style={{ marginTop: 20, display: "flex", flexDirection: "column", gap: 12 }}>
         <p style={NOTE}>
-          Move this account into {info.company}. Your prompts and workflows come with you and stay yours.
-          AI apps you connected will ask you to sign in again.
+          Your prompts come with you. Connected AI apps will ask you to sign in again.
         </p>
-        <Button size="lg" loading={busy} onClick={move}>Move my account into {info.company}</Button>
-        <Button variant="ghost" onClick={() => { signOutHere(); setReload((n) => n + 1) }}>Join with a different email</Button>
+        <Button size="lg" loading={busy} onClick={move}>Move my account here</Button>
+        <Button variant="ghost" onClick={() => { signOutHere(); setReload((n) => n + 1) }}>Use another email</Button>
       </div>
     ) : (
       <div style={{ marginTop: 20, display: "flex", flexDirection: "column", gap: 12 }}>
         <p style={NOTE}>
-          This account belongs to a company with other people in it, so it can't move. Join with a different email instead.
+          This account is in another team. Use another email.
         </p>
-        <Button size="lg" onClick={() => { signOutHere(); setReload((n) => n + 1) }}>Join with a different email</Button>
+        <Button size="lg" onClick={() => { signOutHere(); setReload((n) => n + 1) }}>Use another email</Button>
       </div>
     )
   } else {
-    title = `Join ${info.company} on Arceo Prompts`
-    lede = `${info.invited_by ? `${info.invited_by} invited you. ` : ""}${ROLE_WORDS[info.role ?? ""] ?? ""}`
+    title = `Join ${info.company}`
+    lede = `${info.invited_by ? `From ${info.invited_by}. ` : ""}${ROLE_WORDS[info.role ?? ""] ?? ""}${info.email_domain ? ` Use your @${info.email_domain} email.` : ""}`
     body = (
       <>
         <form onSubmit={submit} style={FORM}>
@@ -150,14 +149,14 @@ export default function JoinTeam() {
             <input id="jt-email" type="email" inputMode="email" autoComplete="username" style={{ ...FIELD, height: 42 }} value={email} onChange={(e) => setEmail(e.target.value)} />
           </div>
           <div>
-            <Label htmlFor="jt-pw">Choose a password</Label>
+            <Label htmlFor="jt-pw">Password</Label>
             <input id="jt-pw" type="password" autoComplete="new-password" style={{ ...FIELD, height: 42 }} value={password} onChange={(e) => setPassword(e.target.value)} />
           </div>
           <Button type="submit" loading={busy} size="lg">Join {info.company}</Button>
         </form>
         <p style={{ ...NOTE, marginTop: 18, textAlign: "center" }}>
-          Already have an Arceo account?{" "}
-          <button type="button" onClick={signInFirst} style={LINKISH}>Sign in to move it here</button>
+          Have an account?{" "}
+          <button type="button" onClick={signInFirst} style={LINKISH}>Sign in</button>
         </p>
       </>
     )

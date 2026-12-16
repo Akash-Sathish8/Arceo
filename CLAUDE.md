@@ -216,9 +216,11 @@ All endpoints under `/api/*` require a Bearer JWT in `Authorization` unless flag
 
 ---
 
-## SQLite schema
+## Database schema
 
-Single file: `backend/actiongate.db` (or `ARCEO_DB_PATH` — set it to a persistent volume in any real deploy). Schema defined inline in `backend/db.py:init_db()` via `executescript()` + `CREATE TABLE IF NOT EXISTS`. No ORM, raw `sqlite3`. Foreign keys enabled. **17 tables**:
+⚠️ **Postgres, not SQLite** (Neon in production; `DATABASE_URL`). Schema is owned by Alembic migrations in `backend/alembic/versions/` (0022 as of 2026-12-15); every org-scoped table has Postgres row-level security keyed on `app.current_org`. The table below is the original agent-product core and is not complete: the Prompts product adds `prompts`, `prompt_versions`, `prompt_workflows`, `battles`/`battle_entries`/`battle_votes`, `team_invites`, `prompt_agent_tokens`, `prompt_oauth_*`, `prompt_sends`, `prompt_usage`; `site_leads` holds the website contact form (system-only RLS).
+
+Original core tables:
 
 | Table | Purpose |
 |---|---|
@@ -335,6 +337,10 @@ Vite v8 + React 19 + TypeScript v6 + Tailwind v4 + React Query (configured but u
 - Risk colors: `moves_money=#dc2626`, `touches_pii=#7c3aed`, `deletes_data=#ea580c`, `sends_external=#2563eb`, `changes_production=#0d9488`
 
 ---
+
+## Arceo Prompts (the product a client team uses, 2026-11 →)
+
+A shared prompt library for a company's AI users: save, share, send to ChatGPT/Claude/Copilot, or reach it from inside the AI app over MCP ("Sign in with Arceo", OAuth). Backend in `backend/prompts/` (`router.py`, `store.py`, `team_router.py` for invite links / roles / reset links / email / export / delete company, `battle_router.py` for Compare, `mcp_server.py` + `oauth.py`, `danger.py` warnings, `ai_check.py`). Frontend pages `frontend/src/pages/Prompts*.tsx`, `JoinTeam.tsx`, components in `components/prompts/`. Rules: drafts are private to their author; sharing outside the company is off by default and needs both companies on; copy is super short (2–4 word headings). Tests: `tests/test_prompt_*.py`, `test_team_*.py`.
 
 ## Website (`website/`)
 
@@ -474,12 +480,14 @@ The brain owns the canonical Now/Next/Later. This is a Claude-facing summary; if
 
 ## Deployment
 
-**Hosted on Vercel as of 2026-09** (decision 2026-09-11: Vercel now, GCP later — see `docs/DEPLOYMENT_CONTRACT.md` §9 and `brain/Decisions/`). Two Vercel projects from this repo, **production branch `dev`**:
+**Hosted on Vercel as of 2026-09** (decision 2026-09-11: Vercel now, GCP later — see `docs/DEPLOYMENT_CONTRACT.md` §9 and `brain/Decisions/`). Two Vercel projects from this repo (`arceo-website` → arceoai.app, `arceo-platform` → app.arceoai.app), **production branch `carolinaDemo`** (not `dev`; changed 2026-11):
 
-- **Website** — Root Directory `website/`, Next.js auto-detected. Env: `NEXT_PUBLIC_SITE_URL`, `NEXT_PUBLIC_APP_URL`, `BACKEND_URL`, `ARCEO_CONTACT_EMAIL`, optional `ARCEO_DEMO_WEBHOOK`.
-- **Platform** — Root Directory = repo root; `vercel.json` defines **Vercel Services**: `frontend` (Vite SPA, service-scoped `/index.html` catch-all) + `backend` (FastAPI, `entrypoint: main:app`, Python on Fluid Compute). Top-level rewrites send `/api`, `/ws`, `/proxy`, `/mock` to the backend, everything else to the SPA — same origin, so `VITE_API_URL` stays unset.
+- **Website** — Root Directory `website/`, Next.js auto-detected. Env: `NEXT_PUBLIC_SITE_URL`, `NEXT_PUBLIC_APP_URL`, `BACKEND_URL`, `ARCEO_CONTACT_EMAIL`, `SITE_LEAD_SECRET` (same value on the platform: the contact form stores each message in `site_leads`; read them with `python -m jobs.list_leads`), optional `RESEND_API_KEY` + `EMAIL_FROM` (emails each message to `ARCEO_CONTACT_EMAIL`), optional `ARCEO_DEMO_WEBHOOK`. `/book-demo?topic=security` is the security contact (`public/.well-known/security.txt` points there).
+- **Platform** — Root Directory = repo root; `vercel.json` defines **Vercel Services**: `frontend` (Vite SPA, service-scoped `/index.html` catch-all) + `backend` (FastAPI, `entrypoint: main:app`, Python on Fluid Compute). Top-level rewrites send `/api`, `/ws`, `/proxy`, `/mock`, plus the Prompts MCP/OAuth paths (`/mcp`, `/.well-known/*`, `/authorize`, `/token`, `/register`, `/revoke`) to the backend, everything else to the SPA — same origin, so `VITE_API_URL` stays unset.
 - **Data:** Neon Postgres (app runs as restricted `arceo_app` on the pooled URL; migrations run as owner on the unpooled URL — a deploy step, never on boot) + Upstash Redis (`REDIS_URL`, eviction OFF).
-- **Jobs:** `DISABLE_SNAPSHOT_SCHEDULER=true`; Vercel Crons hit the three `CRON_SECRET`-gated `/api/internal/cron/*` endpoints (503 when the secret is unset — the `python -m jobs.X` entrypoints remain canonical for GCP).
+- **Jobs:** `DISABLE_SNAPSHOT_SCHEDULER=true`; Vercel Crons hit four `CRON_SECRET`-gated `/api/internal/cron/*` endpoints (snapshot-forecasts, purge-llm-captures, purge-demo-orgs, weekly-digest) (503 when the secret is unset — the `python -m jobs.X` entrypoints remain canonical for GCP).
+- **Deploy with a migration** (schema check is exact-match, so order matters): `vercel deploy --prod --skip-domain` from a clean `git archive` export linked to `arceo-platform` → `alembic upgrade head` with `NEON_DATABASE_URL_UNPOOLED` (owner) → `vercel promote <url>` → merge the PR into carolinaDemo. Without a migration, merging is enough. Never run `python -m prompts.seed` against prod.
+- **Email:** `RESEND_API_KEY` + `EMAIL_FROM` (or `SMTP_*`) turn on forgot-password and emailed invites; unset = those features hidden.
 - **The full env matrix, proxy-hops setting, and Vercel-specific hazards** (promote-on-build, rollback-across-migration) live in `docs/DEPLOYMENT_CONTRACT.md` §9. §1–§8 remain the canonical contract for the eventual GCP cutover and customer-VPC deploys.
 
 Self-host / customer-VPC path (unchanged):
@@ -496,7 +504,8 @@ Self-host / customer-VPC path (unchanged):
 ## Branches
 
 - `Prod` — **GitHub default branch**; promote target. dev → Prod merges are deliberate release-ish events (PR #19's accidental early merge to Prod was treated as an incident and undone; the clean promote was PR #26, 2026-07-07).
-- `dev` — **all active work lands here** via feature-branch PRs. Never push dev directly (Akash, 2026-06-11).
+- `carolinaDemo` — **Vercel production branch** since 2026-11; Prompts work lands here via feature-branch PRs (squash).
+- `dev` — older integration branch. Never push dev directly (Akash, 2026-06-11).
 - `main` — legacy pre-rename layout (`arceo/`, `production/` dirs). Stale; do not base work on it.
 - Assorted `feat/`, `fix/`, `sprint-*` branches; GitHub auto-deletes head branches on merge.
 

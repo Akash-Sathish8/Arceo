@@ -220,7 +220,10 @@ _DUMMY_HASH = bcrypt.hashpw(b"arceo-login-timing-equalizer", bcrypt.gensalt()).d
 def login_user(email: str, password: str) -> dict:
     """Authenticate user and return token + user info including org_id."""
     with get_db() as conn:
-        row = conn.execute("SELECT * FROM users WHERE email = %s", (email,)).fetchone()
+        # Case-insensitive (join links store emails lowercased; people type "Bob@Acme.com").
+        # An exact match wins if two rows differ only by case.
+        row = conn.execute("SELECT * FROM users WHERE lower(email) = lower(%s) "
+                           "ORDER BY (email = %s) DESC LIMIT 1", (email, email)).fetchone()
         # Always run a hash comparison so a missing account and a wrong password
         # take the same time (LOW-002); the boolean is discarded when row is None.
         password_ok = verify_password(password, row["password_hash"]) if row else verify_password(password, _DUMMY_HASH)

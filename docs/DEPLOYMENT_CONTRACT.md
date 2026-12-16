@@ -184,15 +184,16 @@ is additive and §1–§8 stay canonical for the GCP cutover and customer-VPC
 deploys). Topology: two Vercel projects from the one repo — the marketing
 site (root `website/`), and the platform as a Vercel Services deployment
 (Vite SPA + this backend, same origin, `vercel.json` at the repo root).
-Production branch: `dev`.
+Production branch: `carolinaDemo` (was `dev` until 2026-11).
 
 **Where Vercel diverges from the contract above:**
 
 - **§4 (background jobs).** "Do not build authenticated internal endpoints"
   presumes Cloud Scheduler + Cloud Run Jobs. Vercel has neither: its cron
   scheduler can only GET a path on the production deployment, sending
-  `Authorization: Bearer $CRON_SECRET`. The three `/api/internal/cron/*`
-  endpoints in `main.py` are the sanctioned Vercel path. They wrap the same
+  `Authorization: Bearer $CRON_SECRET`. The four `/api/internal/cron/*`
+  endpoints (snapshot-forecasts, purge-llm-captures, purge-demo-orgs,
+  weekly-digest) in `main.py` are the sanctioned Vercel path. They wrap the same
   entrypoints as `python -m jobs.X` (which remains canonical for GCP) and
   return 503 whenever `CRON_SECRET` is unset — inert on every deploy that
   hasn't opted in. Still set `DISABLE_SNAPSHOT_SCHEDULER=true`: Fluid Compute

@@ -86,10 +86,10 @@ export default function Warnings({
     setFixing(true)
     try {
       const r = await fixPrompt(fixText)
-      if (r.unchanged) { toast("Nothing here that Fix it for me can change. Edit the text yourself."); return }
+      if (r.unchanged) { toast("Nothing to fix automatically."); return }
       setChanges(r.changes ?? [])
       onFixed(r)
-      toast("Made it safer. Look over the changes, then save.")
+      toast("Fixed. Review, then save.")
     } catch (e) {
       toast((e as Error).message, "error")
     } finally {
@@ -106,13 +106,13 @@ export default function Warnings({
     } catch (e) {
       setHidden((h) => { const n = new Set(h); if (dismissed) n.delete(w.id); else n.add(w.id); return n })
       setJustDismissed(null)
-      toast((e as Error).message || "Couldn't save that. Try again.", "error")
+      toast((e as Error).message || "Couldn't save. Try again.", "error")
     }
   }
 
   const undoDismiss = justDismissed && canDismiss ? (
     <p style={{ ...SENTENCE, color: "var(--ink-500)" }} role="status">
-      You said “{justDismissed.title}” doesn't apply to you.{" "}
+      Hidden: “{justDismissed.title}”.{" "}
       <button type="button" style={LINK_BTN} onClick={() => void setDismissed(justDismissed, false)}>Undo</button>
     </p>
   ) : null
@@ -120,7 +120,7 @@ export default function Warnings({
   const undoFix = showUndo ? (
     <div role="status" style={{ display: "flex", gap: 10, alignItems: "flex-start", flexWrap: "wrap" }}>
       <div style={{ flex: "1 1 220px", minWidth: 0 }}>
-        <p style={{ ...SENTENCE, color: "var(--ink-800)", fontWeight: 600 }}>We changed the prompt to make it safer. Look it over, then save.</p>
+        <p style={{ ...SENTENCE, color: "var(--ink-800)", fontWeight: 600 }}>Made safer. Review, then save.</p>
         {changes.length > 0 && (
           <ul style={{ ...SENTENCE, listStyle: "disc", paddingLeft: 18, marginTop: 4 }}>{changes.map((c, i) => <li key={i}>{c}</li>)}</ul>
         )}
@@ -134,11 +134,11 @@ export default function Warnings({
     return <div style={{ ...CARD, display: "flex", flexDirection: "column", gap: 10 }}>{undoFix}{undoDismiss}</div>
   }
 
-  const heading = warnings.length === 1 ? "Read this before you use it" : `Read these ${warnings.length} things before you use it`
+  const heading = warnings.length === 1 ? "Check this first" : `Check ${warnings.length} things first`
 
   if (compact) {
     return (
-      <aside aria-label="Before you use it" style={{
+      <aside aria-label="Check this first" style={{
         display: "flex", gap: 10, padding: "12px 14px", borderRadius: "var(--radius-md)",
         background: "var(--high-bg)", border: "1px solid var(--high-line)",
       }}>
@@ -173,7 +173,7 @@ export default function Warnings({
             {(editable && w.blocksSharing) || (canDismiss && w.dismissable) ? (
               <div style={{ display: "flex", gap: 12, flexWrap: "wrap", alignItems: "baseline", marginTop: 4 }}>
                 {editable && w.blocksSharing && (
-                  <span style={{ ...SENTENCE, color: "var(--ink-500)" }}>This has to come out before you can share it.</span>
+                  <span style={{ ...SENTENCE, color: "var(--ink-500)" }}>Remove to share.</span>
                 )}
                 {canDismiss && w.dismissable && (
                   <button type="button" style={LINK_BTN} onClick={() => void setDismissed(w, true)}

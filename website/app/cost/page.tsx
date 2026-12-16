@@ -9,38 +9,38 @@ import { BudgetScene, EstimateScene, LiveScene, SandboxScene, SpikeScene } from 
 export const metadata: Metadata = {
   title: "Cost",
   description:
-    "Arceo forecasts what each AI agent will cost a month, tightens the forecast as real usage comes in, and warns you before spending gets away from you.",
+    "Arceo forecasts what each AI agent will cost a month, sharpens the number as the agent runs, and warns you before it passes your budget.",
   alternates: { canonical: "/cost" },
 };
 
 const STEPS = [
   {
-    title: "A first estimate, before launch",
-    body: "Connect an agent and Arceo prices it from its model and tools. The range is wide because nothing has run yet.",
+    title: "A first estimate before launch",
+    body: "Get a cost estimate before launch.",
     scene: <EstimateScene />,
     ms: 4500,
   },
   {
     title: "Test runs narrow it",
-    body: "Run the agent through test scenarios in the sandbox. The forecast now uses how it really behaves: how many steps it takes and how long its replies run.",
+    body: "Test runs tighten the range.",
     scene: <SandboxScene />,
     ms: 5000,
   },
   {
-    title: "Real use pins it down",
-    body: "Once the agent is live and has made 50 calls over at least 3 days, the forecast comes from its real usage and lands within 15%. You see what each part costs.",
+    title: "Real use sets the number",
+    body: "Real use gets it within 15%.",
     scene: <LiveScene />,
     ms: 6000,
   },
   {
-    title: "A budget it can't quietly pass",
-    body: "Set a monthly budget per agent. You get a Slack alert at 80%, or wherever you set it. If the agent's calls go through Arceo, the one that would pass the budget is turned away before it's paid for.",
+    title: "Set a budget for each agent",
+    body: "Get alerted at 80%. Arceo can stop it at 100%.",
     scene: <BudgetScene />,
     ms: 6500,
   },
   {
-    title: "Spikes come with a reason",
-    body: "If an agent spends 3 times its usual daily amount, Arceo tells you, and says what changed: more calls, bigger calls, or a new model.",
+    title: "Spike alerts say why",
+    body: "Arceo tells you when spend jumps, and why.",
     scene: <SpikeScene />,
     ms: 6000,
   },
@@ -52,12 +52,11 @@ export default function CostPage() {
       <Navbar />
       <main>
         <section className="container-site pt-14 pb-10 sm:pt-20 sm:pb-12">
-          <h1 className="max-w-[18ch] text-balance text-[40px] font-semibold leading-[1.03] tracking-[-0.035em] text-ink sm:text-[56px]">
+          <h1 className="max-w-[20ch] text-balance text-[36px] font-semibold leading-[1.08] tracking-[-0.03em] text-ink sm:text-[48px]">
             Know what an agent will cost before it goes live.
           </h1>
           <p className="mt-5 max-w-[540px] text-[17px] leading-relaxed text-ink-2">
-            Arceo gives every agent a monthly forecast, sharpens it as the agent runs, and warns you before spending gets
-            away from you.
+            Arceo forecasts each agent&apos;s bill and warns you before it passes your budget.
           </p>
         </section>
 

@@ -34,7 +34,7 @@ export default function PromptWorkflows() {
     <div style={{ padding: PAGE_PAD }}>
       <PageHeader
         title="Multi-step prompts"
-        description="Link prompts into steps, like sum up an email and then draft a reply. See what the whole thing costs each time."
+        description="Chain prompts into steps."
         actions={canWrite ? <Button icon={<Plus size={14} />} onClick={() => navigate("/prompt-workflows/new")}>New workflow</Button> : undefined}
       />
       <div style={{ marginBottom: 18 }}><SegControl options={SCOPES} value={scope} onChange={setScope} /></div>
@@ -42,7 +42,7 @@ export default function PromptWorkflows() {
         <div className="skeleton" style={{ height: 112, borderRadius: 10 }} aria-busy="true" />
       ) : items.length === 0 ? (
         <EmptyState icon={<Layers size={22} />} title="No workflows yet"
-          body="Link two prompts, like sum up an email and then draft the reply, to see what they cost together."
+          body="Chain two prompts, like summarize then reply."
           action={canWrite ? <Button onClick={() => navigate("/prompt-workflows/new")}>New workflow</Button> : undefined} />
       ) : (
         <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(min(100%, 280px), 1fr))", gap: 12 }}>

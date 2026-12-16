@@ -16,6 +16,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import os
 import re
 from typing import Optional
 
@@ -26,6 +27,17 @@ logger = logging.getLogger("arceo")
 
 AI_MODEL = "claude-haiku-4-5"
 LABELS = sorted(_CAPABILITY_SCORES)
+# Checks a company gets each month on Arceo's key (its own key: unlimited). Past
+# it, saving still works and the rules still run; only the AI second opinion waits.
+SERVER_MONTHLY_CHECKS = int(os.getenv("ARCEO_PROMPT_AI_CHECKS_PER_MONTH", "2000"))
+
+
+def _server_allowance_ok(org_id: Optional[str]) -> bool:
+    import shared_state
+    from datetime import datetime
+    month = datetime.utcnow().strftime("%Y-%m")
+    return shared_state.rate_limit_ok(f"prompt-ai-check:{org_id or 'none'}:{month}", SERVER_MONTHLY_CHECKS,
+                                      32 * 86400, fail_open=False)
 
 
 def body_hash(body: str, tools: list[str] | None = None) -> str:
@@ -51,11 +63,14 @@ def run_ai_check(body: str, tools: list[str] | None, org_id: Optional[str]) -> O
     from . import qa
 
     names = variables_in(body)
+    own_key = qa._org_key(org_id, "Anthropic")
     try:
-        # The customer's own Anthropic key if they added one, else Arceo's.
-        # Never counts against the free run allowance: it's part of saving.
+        # The customer's own Anthropic key if they added one, else Arceo's, within a
+        # monthly allowance. Never counts against the free run allowance: it's part of saving.
+        if not own_key and not _server_allowance_ok(org_id):
+            return None  # allowance used up this month: rules only
         r = qa.call_model(AI_MODEL, "Anthropic", None, _instructions(body, names), org_id, max_tokens=300,
-                          api_key=qa._org_key(org_id, "Anthropic"))
+                          api_key=own_key)
     except qa.QaError:
         return None  # no key configured: rules only
     except Exception as exc:  # network, rate limit: rules only, never fail the save
