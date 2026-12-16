@@ -19,12 +19,7 @@ const CONSUMER_DOMAINS = new Set([
 // filename stay as they are while the rename is mid-flight.
 const OWN_DOMAINS = new Set(["arceo", "actiongate"])
 
-export function isDemoSession(): boolean {
-  try { return localStorage.getItem("arceo_demo_session") === "1" } catch { return false }
-}
-
 export function deriveOrgName(email: string | undefined): string {
-  if (isDemoSession()) return "Shared demo account"
   if (!email) return "Arceo"
   const domain = email.split("@")[1] ?? ""
   const root = domain.split(".")[0] ?? ""

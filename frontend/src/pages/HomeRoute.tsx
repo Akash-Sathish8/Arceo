@@ -13,7 +13,8 @@ export default function HomeRoute() {
   return <Home />
 }
 
-export function LoginGate({ Login, PromptsAuth }: { Login: React.ComponentType; PromptsAuth: React.ComponentType }) {
-  const forPrompts = typeof window !== "undefined" && new URLSearchParams(window.location.search).get("for") === "prompts"
-  return forPrompts ? <PromptsAuth /> : <Login />
+// One sign-in page for every door. ?for=prompts only changes its wording and
+// where a new account lands (PromptsAuth reads it).
+export function LoginGate({ PromptsAuth }: { PromptsAuth: React.ComponentType }) {
+  return <PromptsAuth />
 }
