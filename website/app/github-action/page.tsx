@@ -8,6 +8,12 @@ import GitHubMark from "@/components/github-action/GitHubMark";
 import FilesRead from "@/components/github-action/FilesRead";
 import { Button } from "@/components/ui/button";
 import { ACTION_SOURCE_URL, OPTIONS_YAML, WORKFLOW_PATH, WORKFLOW_YAML } from "@/lib/githubAction";
+import { APP_URL } from "@/lib/site";
+
+// "Install it" opens the app's walkthrough, which asks the visitor to sign up
+// or sign in first (frontend ProtectedRoute -> /login?for=github-action). With
+// no app configured (a local build) it falls back to the steps on this page.
+const INSTALL_HREF = APP_URL ? `${APP_URL}/github-action` : "#install";
 
 /* The free GitHub Action: what it does and how to install it. Keep every claim
    true to the code:
@@ -118,7 +124,7 @@ export default function GitHubActionPage() {
           </p>
           <div className="mt-7 flex flex-wrap gap-3">
             <Button asChild className="h-11 px-5 text-[15px]">
-              <a href="#install">Install it</a>
+              <a href={INSTALL_HREF}>Install it</a>
             </Button>
             <Button asChild variant="outline" className="h-11 bg-white px-5 text-[15px]">
               <a href={ACTION_SOURCE_URL} target="_blank" rel="noopener noreferrer">

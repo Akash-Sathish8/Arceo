@@ -10,6 +10,7 @@ import { isLoggedIn } from '@/lib/api'
 import HomeRoute, { LoginGate } from '@/pages/HomeRoute'
 import Authority from '@/pages/Authority'
 import PromptsAuth from '@/pages/PromptsAuth'
+import GitHubActionSetup from '@/pages/GitHubActionSetup'
 import AgentDetail from '@/pages/AgentDetail'
 import History from '@/pages/History'
 import Workflows from '@/pages/Workflows'
@@ -51,7 +52,10 @@ function ProtectedRoute({ children }: { children: React.ReactNode }) {
     // A link into Prompts signs in on the Prompts page and comes back to it afterwards.
     const here = window.location.pathname + window.location.search
     const forPrompts = /^\/prompt(s|-workflows|-compare)(\/|$|\?)/.test(here)
-    if (forPrompts) rememberAfterLogin(here)
+    // The website's "Install it" for the free GitHub Action: sign up (or in), then the walkthrough.
+    const forGitHubAction = window.location.pathname === '/github-action'
+    if (forPrompts || forGitHubAction) rememberAfterLogin(here)
+    if (forGitHubAction) return <Navigate to="/login?for=github-action" replace />
     let prompts = forPrompts
     try { prompts ||= localStorage.getItem('arceo.workspace') === 'prompts' } catch { /* ignore */ }
     return <Navigate to={prompts ? '/login?for=prompts' : '/login'} replace />
@@ -165,6 +169,7 @@ createRoot(document.getElementById('root')!).render(
                 </ProtectedRoute>
               }
             />
+            <Route path="/github-action" element={<ProtectedRoute><GitHubActionSetup /></ProtectedRoute>} />
             <Route path="/prompts" element={<ProtectedRoute><PromptLibrary /></ProtectedRoute>} />
             <Route path="/prompt-workflows" element={<ProtectedRoute><PromptWorkflows /></ProtectedRoute>} />
             <Route path="/prompt-workflows/:workflowId" element={<ProtectedRoute><PromptWorkflowBuilder /></ProtectedRoute>} />

@@ -2,7 +2,9 @@
  * The one sign-in / create-account page (/login). With ?for=prompts (the
  * website's /prompts page, Prompts links) it is worded for the prompt library,
  * opens on sign-up and new accounts land in /prompts. Without it (the website's
- * "Sign in") it opens on sign-in and new accounts land on Home.
+ * "Sign in") it opens on sign-in and new accounts land on Home. With
+ * ?for=github-action (the website's "Install it" for the free GitHub Action)
+ * it opens on sign-up, worded for that, and everyone lands on /github-action.
  * Sign-in is always strict: a wrong password never makes a throwaway company.
  */
 
@@ -30,8 +32,9 @@ export default function PromptsAuth() {
   const [params] = useSearchParams()
   const start = params.get("mode")
   const forPrompts = params.get("for") === "prompts"
+  const forGitHubAction = params.get("for") === "github-action"
   const [mode, setMode] = useState<"signup" | "signin" | "forgot">(
-    start === "signin" || start === "forgot" || start === "signup" ? start : forPrompts ? "signup" : "signin")
+    start === "signin" || start === "forgot" || start === "signup" ? start : forPrompts || forGitHubAction ? "signup" : "signin")
   const [mailOn, setMailOn] = useState(false)
   const [sentTo, setSentTo] = useState<string | null>(null)
   useEffect(() => { void emailOn().then(setMailOn) }, [])
@@ -62,14 +65,14 @@ export default function PromptsAuth() {
         })
         setToken(r.token); setUser(r.user); prime(forPrompts ? "prompts" : "agents")
         // Prompts people start in the library, where the first-time tour shows them around.
-        navigate(takeAfterLogin() ?? (forPrompts ? "/prompts" : "/"))
+        navigate(takeAfterLogin() ?? (forPrompts ? "/prompts" : forGitHubAction ? "/github-action" : "/"))
       } else {
         const r = await apiFetch<AuthResponse>("/api/auth/login", {
           method: "POST", skipLogoutOn401: true, body: JSON.stringify({ email: email.trim(), password, strict: true }),
         })
         setToken(r.token); setUser(r.user)
         const ws = await load()
-        navigate(takeAfterLogin() ?? (ws === "prompts" ? "/prompts" : "/"))
+        navigate(takeAfterLogin() ?? (forGitHubAction ? "/github-action" : ws === "prompts" ? "/prompts" : "/"))
       }
     } catch (err) {
       const msg = err instanceof Error ? err.message : ""
@@ -85,15 +88,20 @@ export default function PromptsAuth() {
       <div style={{ width: "100%", maxWidth: 420, background: "var(--card)", borderRadius: 16, boxShadow: "var(--shadow-card-new)", padding: "36px clamp(20px, 6vw, 40px)" }}>
         <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 24 }}>
           <LogoMark size={28} /><ArceoWordmark height={12} />
-          {forPrompts && <span style={{ fontSize: "var(--fs-small)", color: "var(--ink-400)", marginLeft: 4 }}>Prompts</span>}
+          {(forPrompts || forGitHubAction) && (
+            <span style={{ fontSize: "var(--fs-small)", color: "var(--ink-400)", marginLeft: 4 }}>{forPrompts ? "Prompts" : "GitHub Action"}</span>
+          )}
         </div>
         <h1 style={{ fontSize: "var(--fs-page)", fontWeight: 600, color: "var(--ink-900)", lineHeight: 1.25 }}>
-          {mode === "signup" ? (forPrompts ? "Your team's AI prompts" : "Create your account") : mode === "forgot" ? "Reset your password" : "Welcome back"}
+          {mode === "signup"
+            ? (forPrompts ? "Your team's AI prompts" : forGitHubAction ? "Install the free GitHub Action" : "Create your account")
+            : mode === "forgot" ? "Reset your password" : "Welcome back"}
         </h1>
         <p style={{ fontSize: "var(--fs-small)", color: "var(--ink-500)", marginTop: 8, lineHeight: 1.5 }}>
           {mode === "signup"
-            ? (forPrompts ? "Save once. Send anywhere." : "Start your company's workspace.")
-            : mode === "forgot" ? "We'll email you a link." : forPrompts ? "Sign in to your prompts." : "Sign in to Arceo."}
+            ? (forPrompts ? "Save once. Send anywhere." : forGitHubAction ? "Create an account and we'll walk you through it." : "Start your company's workspace.")
+            : mode === "forgot" ? "We'll email you a link."
+            : forPrompts ? "Sign in to your prompts." : forGitHubAction ? "Sign in to set up the GitHub Action." : "Sign in to Arceo."}
         </p>
         {mode !== "forgot" && (
           <p style={{ fontSize: "var(--fs-small)", color: "var(--ink-500)", marginTop: 8, lineHeight: 1.5 }}>
