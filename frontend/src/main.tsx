@@ -7,7 +7,6 @@ import AppShell from '@/components/layout/AppShell'
 import CommandPalette from '@/components/layout/CommandPalette'
 import { ToastContainer } from '@/components/shared/Toast'
 import { isLoggedIn } from '@/lib/api'
-import Login from '@/pages/Login'
 import HomeRoute, { LoginGate } from '@/pages/HomeRoute'
 import Authority from '@/pages/Authority'
 import PromptsAuth from '@/pages/PromptsAuth'
@@ -66,7 +65,7 @@ createRoot(document.getElementById('root')!).render(
       <BrowserRouter>
         <AppShell>
           <Routes>
-            <Route path="/login" element={<LoginGate Login={Login} PromptsAuth={PromptsAuth} />} />
+            <Route path="/login" element={<LoginGate PromptsAuth={PromptsAuth} />} />
             <Route
               path="/"
               element={

@@ -1,7 +1,9 @@
 /**
- * Sign in / create account for people who came for the prompt library
- * (/login?for=prompts, linked from the website's /prompts page). No agent
- * onboarding: one form, then straight to /prompts in a prompts workspace.
+ * The one sign-in / create-account page (/login). With ?for=prompts (the
+ * website's /prompts page, Prompts links) it is worded for the prompt library,
+ * opens on sign-up and new accounts land in /prompts. Without it (the website's
+ * "Sign in") it opens on sign-in and new accounts land on Home.
+ * Sign-in is always strict: a wrong password never makes a throwaway company.
  */
 
 import { takeAfterLogin } from "@/lib/afterLogin"
@@ -27,7 +29,9 @@ export default function PromptsAuth() {
   // making a new account would put the person in a new, empty company.
   const [params] = useSearchParams()
   const start = params.get("mode")
-  const [mode, setMode] = useState<"signup" | "signin" | "forgot">(start === "signin" || start === "forgot" ? start : "signup")
+  const forPrompts = params.get("for") === "prompts"
+  const [mode, setMode] = useState<"signup" | "signin" | "forgot">(
+    start === "signin" || start === "forgot" || start === "signup" ? start : forPrompts ? "signup" : "signin")
   const [mailOn, setMailOn] = useState(false)
   const [sentTo, setSentTo] = useState<string | null>(null)
   useEffect(() => { void emailOn().then(setMailOn) }, [])
@@ -54,11 +58,11 @@ export default function PromptsAuth() {
       if (mode === "signup") {
         const r = await apiFetch<AuthResponse>("/api/auth/signup", {
           method: "POST", skipLogoutOn401: true,
-          body: JSON.stringify({ email: email.trim(), password, name: email.split("@")[0], workspace: "prompts" }),
+          body: JSON.stringify({ email: email.trim(), password, name: email.split("@")[0], workspace: forPrompts ? "prompts" : "agents" }),
         })
-        setToken(r.token); setUser(r.user); prime("prompts")
-        // New people start in the library, where the first-time tour shows them around.
-        navigate(takeAfterLogin() ?? "/prompts")
+        setToken(r.token); setUser(r.user); prime(forPrompts ? "prompts" : "agents")
+        // Prompts people start in the library, where the first-time tour shows them around.
+        navigate(takeAfterLogin() ?? (forPrompts ? "/prompts" : "/"))
       } else {
         const r = await apiFetch<AuthResponse>("/api/auth/login", {
           method: "POST", skipLogoutOn401: true, body: JSON.stringify({ email: email.trim(), password, strict: true }),
@@ -81,15 +85,15 @@ export default function PromptsAuth() {
       <div style={{ width: "100%", maxWidth: 420, background: "var(--card)", borderRadius: 16, boxShadow: "var(--shadow-card-new)", padding: "36px clamp(20px, 6vw, 40px)" }}>
         <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 24 }}>
           <LogoMark size={28} /><ArceoWordmark height={12} />
-          <span style={{ fontSize: "var(--fs-small)", color: "var(--ink-400)", marginLeft: 4 }}>Prompts</span>
+          {forPrompts && <span style={{ fontSize: "var(--fs-small)", color: "var(--ink-400)", marginLeft: 4 }}>Prompts</span>}
         </div>
         <h1 style={{ fontSize: "var(--fs-page)", fontWeight: 600, color: "var(--ink-900)", lineHeight: 1.25 }}>
-          {mode === "signup" ? "Your team's AI prompts" : mode === "forgot" ? "Reset your password" : "Welcome back"}
+          {mode === "signup" ? (forPrompts ? "Your team's AI prompts" : "Create your account") : mode === "forgot" ? "Reset your password" : "Welcome back"}
         </h1>
         <p style={{ fontSize: "var(--fs-small)", color: "var(--ink-500)", marginTop: 8, lineHeight: 1.5 }}>
           {mode === "signup"
-            ? "Save once. Send anywhere."
-            : mode === "forgot" ? "We'll email you a link." : "Sign in to your prompts."}
+            ? (forPrompts ? "Save once. Send anywhere." : "Start your company's workspace.")
+            : mode === "forgot" ? "We'll email you a link." : forPrompts ? "Sign in to your prompts." : "Sign in to Arceo."}
         </p>
         {mode !== "forgot" && (
           <p style={{ fontSize: "var(--fs-small)", color: "var(--ink-500)", marginTop: 8, lineHeight: 1.5 }}>
