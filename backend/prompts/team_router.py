@@ -362,8 +362,9 @@ def export_company(format: Literal["json", "csv"] = Query("json"), user: dict = 
     to their authors, so only the admin's own drafts are included. CSV is the
     prompts alone, one row each."""
     org_id = _admin(user)
-    rule, rule_args = store.draft_rule()
     with get_db() as conn:
+        # Admins see every group's prompts; other people's drafts stay theirs.
+        rule, rule_args = store.prompt_rule(conn=conn)
         prompts = [store.hydrate(r) for r in conn.execute(
             f"SELECT {', '.join(_EXPORT_PROMPT_COLS)} FROM prompts p WHERE p.org_id = %s AND {rule} "
             "ORDER BY p.created_at", (org_id, *rule_args)).fetchall()]
@@ -371,10 +372,12 @@ def export_company(format: Literal["json", "csv"] = Query("json"), user: dict = 
         versions = [dict(r) for r in conn.execute(
             "SELECT prompt_id, version, title, body, created_at FROM prompt_versions "
             "WHERE org_id = %s AND prompt_id = ANY(%s) ORDER BY prompt_id, version", (org_id, ids)).fetchall()]
+        # Workflows have no groups (no group_id column): the draft rule alone.
+        wf_rule, wf_args = store.draft_rule()
         workflows = [store.hydrate(r) for r in conn.execute(
             f"SELECT id, title, description, steps, visibility, status, author_name, created_at, updated_at "
-            f"FROM prompt_workflows p WHERE p.org_id = %s AND {rule} ORDER BY p.created_at",
-            (org_id, *rule_args)).fetchall()]
+            f"FROM prompt_workflows p WHERE p.org_id = %s AND {wf_rule} ORDER BY p.created_at",
+            (org_id, *wf_args)).fetchall()]
         battles = [dict(r) for r in conn.execute(
             "SELECT id, title, task, model, status, created_at FROM battles WHERE org_id = %s ORDER BY created_at",
             (org_id,)).fetchall()]
