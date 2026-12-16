@@ -77,6 +77,7 @@ export default function Home() {
         { label: "Waiting for your OK", to: "/approvals", badge: pending ?? undefined },
         { label: "Your AI tools", to: "/agents" },
         { label: "Activity log", to: "/history" },
+        { label: "Check pull requests on GitHub", to: "/github-action" },
       ],
     },
     {

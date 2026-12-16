@@ -35,6 +35,7 @@ import {
   Plug,
   Plus,
   Users,
+  GitPullRequest,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import LogoMark, { ArceoWordmark } from "@/components/shared/LogoMark";
@@ -125,6 +126,7 @@ export default function Sidebar({ drawer = false }: { drawer?: boolean }): React
     { id: "approvals", label: "Waiting for your OK", to: "/approvals",        Icon: ShieldCheck,  group: "Security", badge: pendingCount > 0 ? pendingCount : undefined },
     { id: "agents",    label: "Your AI tools",       to: "/agents",           Icon: LayoutGrid,   group: "Security" },
     { id: "history",   label: "Activity log",        to: "/history",          Icon: Clock,        group: "Security" },
+    { id: "github-action", label: "GitHub check",    to: "/github-action",    Icon: GitPullRequest, group: "Security" },
     { id: "spend",     label: "Spending",            to: "/spend",            Icon: Banknote,     group: "Cost" },
     { id: "sandbox",   label: "Test runs",           to: "/sandbox",          Icon: FlaskConical, group: MORE },
     { id: "workflows", label: "Workflows",           to: "/workflows",        Icon: GitBranch,    group: MORE },

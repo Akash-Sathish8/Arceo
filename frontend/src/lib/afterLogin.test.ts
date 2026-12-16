@@ -41,6 +41,20 @@ describe("afterLogin", () => {
   })
 })
 
+describe("afterLogin for the GitHub Action walkthrough", () => {
+  beforeEach(() => sessionStorage.clear())
+  it("comes back to the walkthrough after signing up or in", () => {
+    rememberAfterLogin("/github-action")
+    expect(takeAfterLogin()).toBe("/github-action")
+  })
+  it("refuses look-alikes", () => {
+    for (const p of ["/github-actionx", "/github-action/../settings", "/github-action?next=//evil.example", "//github-action"]) {
+      rememberAfterLogin(p)
+      expect(takeAfterLogin()).toBeNull()
+    }
+  })
+})
+
 describe("afterLogin for Prompts links", () => {
   beforeEach(() => sessionStorage.clear())
   it("comes back to a prompt, a workflow or the library", () => {
