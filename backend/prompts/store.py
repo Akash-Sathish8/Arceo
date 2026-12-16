@@ -54,6 +54,77 @@ def hidden_draft_ids(conn, org_id: str) -> frozenset:
     return frozenset(r["id"] for r in rows)
 
 
+# ── Groups (0023) ────────────────────────────────────────────────────────────
+# A prompt shared with a group (visibility 'group', prompts.group_id) shows to
+# the group's members, its author and its company's admins. Nobody else in the
+# company sees any of it. This is the one place that rule is written:
+# prompt_rule / can_see_prompt / hidden_prompt_ids carry the draft rule above
+# AND the group rule, and every read of the prompts table should use them.
+# draft_rule & co. stay for prompt_workflows, which has no groups.
+
+def _viewer_access(viewer: str, conn=None) -> tuple[Optional[str], bool, list[str]]:
+    """(the viewer's company, whether they're its admin, the groups they're in).
+    Reuses the caller's connection when given one, so a request holds one at a time."""
+    if conn is None:
+        with get_db() as own:
+            return _viewer_access(viewer, own)
+    row = conn.execute(
+        "SELECT u.org_id, u.role, "
+        "COALESCE(array_agg(m.group_id) FILTER (WHERE m.group_id IS NOT NULL), '{}') AS groups "
+        "FROM users u LEFT JOIN prompt_group_members m ON m.user_id = u.id AND m.org_id = u.org_id "
+        "WHERE u.id = %s GROUP BY u.org_id, u.role", (viewer,)).fetchone()
+    if row is None:
+        return None, False, []
+    return row["org_id"], row["role"] == "admin", list(row["groups"])
+
+
+def prompt_rule(alias: str = "p.", conn=None) -> tuple[str, list]:
+    """SQL (and its args) for which of their company's prompts the current viewer
+    may see: draft_rule, plus group prompts only for members, the author and
+    admins. "TRUE" when there is no viewer (system work).
+
+    COALESCE(..., FALSE) because a NULL anywhere (no author_id, a group prompt
+    with no group_id) would make the whole test NULL, and NOT NULL is NULL too:
+    hidden_prompt_ids would then fail to hide the row. Unknown means unseen."""
+    viewer = db.current_user.get()
+    if not viewer:
+        return "TRUE", []
+    org, is_admin, groups = _viewer_access(viewer, conn)
+    a = alias
+    # An admin sees every group prompt in their own company, and only there.
+    admin_sql, admin_args = (f" OR {a}org_id = %s", [org]) if is_admin and org else ("", [])
+    sql = (f"COALESCE((({a}status = 'published' OR {a}author_id = %s) AND "
+           f"({a}visibility IS DISTINCT FROM 'group' OR {a}author_id = %s "
+           f"OR {a}group_id = ANY(%s){admin_sql})), FALSE)")
+    return sql, [viewer, viewer, groups, *admin_args]
+
+
+def can_see_prompt(row: dict, conn=None) -> bool:
+    """The same rule for a row already loaded."""
+    viewer = db.current_user.get()
+    if not viewer:
+        return True
+    if not can_see_draft(row):
+        return False
+    if row.get("visibility") != "group" or row.get("author_id") == viewer:
+        return True
+    org, is_admin, groups = _viewer_access(viewer, conn)
+    return (is_admin and org is not None and row.get("org_id") == org) or (
+        row.get("group_id") is not None and row.get("group_id") in groups)
+
+
+def hidden_prompt_ids(conn, org_id: str) -> frozenset:
+    """Ids of prompts in `org_id` the current viewer may not see: someone else's
+    drafts and group prompts outside the viewer's groups."""
+    viewer = db.current_user.get()
+    if not viewer or not org_id:
+        return frozenset()
+    rule, rule_args = prompt_rule(alias="", conn=conn)
+    rows = conn.execute(f"SELECT id FROM prompts WHERE org_id = %s AND NOT {rule}",
+                        (org_id, *rule_args)).fetchall()
+    return frozenset(r["id"] for r in rows)
+
+
 def now() -> str:
     return datetime.utcnow().isoformat()
 
@@ -175,7 +246,7 @@ def list_prompts(org_id: str, scope: str, q: Optional[str], use_case: Optional[s
         # Rows for a ranked search: the visibility rule below still applies.
         where.append("p.id = ANY(%s)")
         args.append(list(ids))
-    rule, rule_args = draft_rule()
+    rule, rule_args = prompt_rule()
     if scope != "mine" and org_id and not community_on(org_id):
         # Sharing outside the company is off: the public library isn't theirs to see.
         if scope == "public":
@@ -213,7 +284,7 @@ def get_prompt(prompt_id: str, org_id: Optional[str]) -> Optional[dict]:
         row = conn.execute("SELECT * FROM prompts WHERE id = %s", (prompt_id,)).fetchone()
         if row is None:
             return None
-        if org_id and row["org_id"] == org_id and can_see_draft(row):
+        if org_id and row["org_id"] == org_id and can_see_prompt(row, conn):
             out = hydrate(row)
             out["owned"] = True
             return out
