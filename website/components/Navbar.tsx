@@ -9,12 +9,13 @@ import { LogoWordmark } from "./Logo";
 import { APP_URL } from "@/lib/site";
 
 /* The site's top bar is the product's top bar: 64px, white with a blur,
-   one hairline underneath. */
+   one hairline underneath. Its links jump to the homepage's sections, from
+   any page. */
 
 const LINKS = [
-  { href: "/prompts", label: "Prompts" },
-  { href: "/security", label: "Security" },
-  { href: "/cost", label: "Cost" },
+  { href: "/#prompts", label: "Prompts" },
+  { href: "/#security", label: "Security" },
+  { href: "/#cost", label: "Cost" },
 ] as const;
 
 export default function Navbar() {

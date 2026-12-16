@@ -33,7 +33,9 @@ const JSON_LD = {
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="en" className={`${inter.variable} ${code.variable}`}>
+    // data-scroll-behavior: links within the homepage glide to their section
+    // (globals.css), but moving between pages still jumps straight to the top.
+    <html lang="en" data-scroll-behavior="smooth" className={`${inter.variable} ${code.variable}`}>
       <body className="flex min-h-svh flex-col">
         {children}
         <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(JSON_LD) }} />
