@@ -1902,6 +1902,9 @@ def signup(req: SignupRequest, request: Request):
     from auth import hash_password, create_token
     import re as _re
 
+    # One account per address, whatever the case or stray spaces: sign-in already
+    # matches case-insensitively, so "Bob@Acme.com " and "bob@acme.com" are one person.
+    req.email = (req.email or "").strip().lower()
     check_auth_rate_limit(request, req.email)
 
     # RFC-lite: something@something.tld. The browser input usually catches this,
@@ -1916,7 +1919,7 @@ def signup(req: SignupRequest, request: Request):
         raise HTTPException(status_code=400, detail="Password must be at least 8 characters")
 
     with get_db() as conn:
-        existing = conn.execute("SELECT id FROM users WHERE email = %s", (req.email,)).fetchone()
+        existing = conn.execute("SELECT id FROM users WHERE lower(email) = %s", (req.email,)).fetchone()
         if existing:
             # MED-015 (timing half): bcrypt dominates the cost of this handler and
             # used to run ONLY on the create path, so "already registered" came back
@@ -2114,14 +2117,15 @@ def invite_teammate(req: TeamInviteRequest, user: dict = Depends(get_current_use
     if req.role not in _ROLE_RANK:
         raise HTTPException(status_code=400, detail=f"role must be one of {sorted(_ROLE_RANK)}")
     import re as _re
-    if not _re.match(r"^[^@\s]+@[^@\s]+\.[^@\s]+$", req.email or ""):
+    req.email = (req.email or "").strip().lower()
+    if not _re.match(r"^[^@\s]+@[^@\s]+\.[^@\s]+$", req.email):
         raise HTTPException(status_code=400, detail="Enter a valid email address")
     if len(req.password) < 8:
         raise HTTPException(status_code=400, detail="Password must be at least 8 characters")
     from auth import hash_password
     org_id = _org(user)
     with get_db() as conn:
-        if conn.execute("SELECT 1 FROM users WHERE email = %s", (req.email,)).fetchone():
+        if conn.execute("SELECT 1 FROM users WHERE lower(email) = %s", (req.email,)).fetchone():
             raise HTTPException(status_code=409, detail="Email already registered")
         uid = str(uuid.uuid4())
         conn.execute(
