@@ -9,7 +9,9 @@
 export const ACTION_REPO = "Akash-Sathish8/Arceo";
 export const ACTION_REF = "v1";
 export const ACTION_USES = `${ACTION_REPO}/.github/actions/scan@${ACTION_REF}`;
-export const ACTION_SOURCE_URL = `https://github.com/${ACTION_REPO}/tree/${ACTION_REF}/.github/actions/scan`;
+// The source link reads the production branch, not the tag: a link to a tag
+// that hasn't been cut yet is a GitHub 404 (it was, on 2026-12-16).
+export const ACTION_SOURCE_URL = `https://github.com/${ACTION_REPO}/tree/carolinaDemo/.github/actions/scan`;
 
 export const WORKFLOW_PATH = ".github/workflows/arceo.yml";
 
