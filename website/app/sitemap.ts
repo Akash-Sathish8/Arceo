@@ -21,10 +21,8 @@ async function promptUrls(): Promise<MetadataRoute.Sitemap> {
 export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   return [
     { url: SITE_URL, changeFrequency: "weekly", priority: 1 },
-    { url: `${SITE_URL}/cost`, changeFrequency: "monthly", priority: 0.8 },
-    { url: `${SITE_URL}/security`, changeFrequency: "monthly", priority: 0.8 },
+    { url: `${SITE_URL}/github-action`, changeFrequency: "monthly", priority: 0.8 },
     { url: `${SITE_URL}/book-demo`, changeFrequency: "monthly", priority: 0.7 },
-    { url: `${SITE_URL}/prompts`, changeFrequency: "monthly", priority: 0.7 },
     { url: `${SITE_URL}/trust`, changeFrequency: "monthly", priority: 0.6 },
     { url: `${SITE_URL}/subprocessors`, changeFrequency: "monthly", priority: 0.4 },
     ...(await promptUrls()),

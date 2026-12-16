@@ -12,7 +12,14 @@ const nextConfig: NextConfig = {
   },
   async redirects() {
     // Pricing was removed on 2026-11-12. Old links land on the homepage.
-    return [{ source: "/pricing", destination: "/", permanent: true }];
+    // Prompts, Security and Cost became homepage sections on 2026-12-16.
+    // Old links land on their section.
+    return [
+      { source: "/pricing", destination: "/", permanent: true },
+      { source: "/prompts", destination: "/#prompts", permanent: true },
+      { source: "/security", destination: "/#security", permanent: true },
+      { source: "/cost", destination: "/#cost", permanent: true },
+    ];
   },
   async rewrites() {
     return [

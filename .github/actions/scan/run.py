@@ -5,9 +5,15 @@ Detects changed agent files, POSTs them to Arceo's /api/scan endpoint, renders
 the report, posts it as a PR comment (when applicable), writes to the workflow
 step summary, and exits non-zero if the verdict is "fail".
 
+Two ways to authenticate:
+    - Free (no API key): the workflow grants `id-token: write`, and this script
+      asks GitHub for an OIDC token whose audience is the Arceo URL. Arceo
+      checks GitHub's signature and caps free scans per GitHub account per day.
+    - API key: ARCEO_API_KEY from an Arceo workspace (or a self-hosted server).
+
 Env vars (set by action.yml):
-    ARCEO_API_KEY       — required, X-API-Key header value
-    ARCEO_API_URL       — base URL of your Arceo instance (REQUIRED, no default)
+    ARCEO_API_KEY       — optional, X-API-Key header value (empty = free scan)
+    ARCEO_API_URL       — base URL of the Arceo server (default: hosted Arceo)
     ARCEO_THRESHOLD     — blast-radius cutoff (default 60)
     ARCEO_COMMENT_MODE  — "pr-comment" | "none"
     ARCEO_PATHS         — comma-separated file extensions
@@ -17,6 +23,8 @@ Env vars (set by action.yml):
 GitHub-provided env (always present in Actions):
     GITHUB_EVENT_NAME, GITHUB_EVENT_PATH, GITHUB_BASE_REF, GITHUB_SHA,
     GITHUB_REPOSITORY, GITHUB_STEP_SUMMARY, GITHUB_API_URL
+Present only when the workflow grants `id-token: write`:
+    ACTIONS_ID_TOKEN_REQUEST_URL, ACTIONS_ID_TOKEN_REQUEST_TOKEN
 """
 
 from __future__ import annotations
@@ -26,18 +34,25 @@ import os
 import subprocess
 import sys
 import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
 
 # ── Config ────────────────────────────────────────────────────────────────
 
 API_KEY = os.environ.get("ARCEO_API_KEY", "").strip()
-# No default. `https://api.arceo.dev` used to sit here and that host has never
-# existed — it is delegated to Route 53 with no A/AAAA/CNAME record at all — so
-# the out-of-box experience was a DNS failure against a hostname we published.
-# An empty value is caught explicitly below with an instruction; a dead default
-# just fails somewhere further in with a confusing message.
+# Hosted Arceo. (`https://api.arceo.dev` once sat here and never had a DNS
+# record; this host serves the app and its API.)
+HOSTED_URL = "https://app.arceoai.app"
+SETUP_DOCS = "https://arceoai.app/github-action"
 API_URL = os.environ.get("ARCEO_API_URL", "").strip().rstrip("/")
+# action.yml defaults api-url to HOSTED_URL, but `api-url: ${{ secrets.X }}`
+# with the secret unset passes an explicit EMPTY string, which GitHub does not
+# backfill. For a free scan (no key) that can only mean hosted Arceo. With a key
+# it may mean a self-hosted server whose URL secret is missing, and guessing
+# hosted would ship that team's code to us, so call_scan stops with an error.
+if not API_URL and not API_KEY:
+    API_URL = HOSTED_URL
 THRESHOLD = int(os.environ.get("ARCEO_THRESHOLD", "60"))
 COMMENT_MODE = os.environ.get("ARCEO_COMMENT_MODE", "pr-comment")
 PATHS = [p.strip() for p in os.environ.get("ARCEO_PATHS", ".py,.ts,.tsx,.js,.jsx,.mjs").split(",") if p.strip()]
@@ -130,17 +145,74 @@ def filter_agent_files(paths: list[str]) -> list[dict]:
     return kept
 
 
-# ── API call ──────────────────────────────────────────────────────────────
+# ── Free scan: GitHub's identity token ────────────────────────────────────
 
-def call_scan(files: list[dict]) -> dict:
-    """POST files to /api/scan, return parsed response."""
-    if not API_KEY:
-        print("::error::ARCEO_API_KEY is not set", file=sys.stderr)
+def _event() -> dict:
+    if not GITHUB_EVENT_PATH or not os.path.exists(GITHUB_EVENT_PATH):
+        return {}
+    try:
+        with open(GITHUB_EVENT_PATH) as f:
+            return json.load(f)
+    except Exception:
+        return {}
+
+
+def is_fork_pr() -> bool:
+    """A pull request opened from a fork. GitHub never gives those workflows an
+    identity token (or a token that can comment), whatever the YAML asks for."""
+    pr = _event().get("pull_request") or {}
+    head = (pr.get("head") or {}).get("repo") or {}
+    base = (pr.get("base") or {}).get("repo") or {}
+    return bool(head and base and head.get("full_name") != base.get("full_name"))
+
+
+def github_oidc_token(audience: str) -> str | None:
+    """Ask GitHub for a signed token saying which repo this run belongs to.
+
+    GitHub sets the two request variables only when the workflow grants
+    `id-token: write`; without them this returns None. The token's audience is
+    the Arceo URL, so it is only good for that one server.
+    """
+    req_url = os.environ.get("ACTIONS_ID_TOKEN_REQUEST_URL", "")
+    req_token = os.environ.get("ACTIONS_ID_TOKEN_REQUEST_TOKEN", "")
+    if not req_url or not req_token:
+        return None
+    sep = "&" if "?" in req_url else "?"
+    url = f"{req_url}{sep}audience={urllib.parse.quote(audience, safe='')}"
+    try:
+        status, text = _get(url, {"Authorization": f"bearer {req_token}"}, timeout=30.0)
+    except TransportError as e:
+        print(f"::error::Could not get a GitHub identity token: {_clean_cmd(e)}", file=sys.stderr)
+        sys.exit(1)
+    if status != 200:
+        print(f"::error::GitHub refused an identity token ({status}): {_clean_cmd(text[:300])}",
+              file=sys.stderr)
+        sys.exit(1)
+    try:
+        return json.loads(text)["value"]
+    except (json.JSONDecodeError, KeyError, TypeError):
+        print("::error::GitHub's identity-token response had no token in it.", file=sys.stderr)
         sys.exit(1)
 
-    headers = {"X-API-Key": API_KEY, "Content-Type": "application/json"}
-    body = {"files": files, "threshold": THRESHOLD}
 
+def skipped(reason: str) -> None:
+    """The scan did not run, and the check must say so rather than go quietly green."""
+    print(f"::warning title=Arceo scan did not run::{_clean_cmd(reason)}", file=sys.stderr)
+    if GITHUB_STEP_SUMMARY:
+        with open(GITHUB_STEP_SUMMARY, "a") as f:
+            f.write(f"### ⚠️ Arceo scan did not run\n\n{reason}\n\n"
+                    "A green check here does not mean this code was scanned.\n")
+
+
+# ── API call ──────────────────────────────────────────────────────────────
+
+def call_scan(files: list[dict]) -> dict | None:
+    """POST files to /api/scan and return the parsed response.
+
+    Returns None when a free scan could not run for a reason that isn't the
+    repo's fault (a fork PR, or the day's free limit). That is reported as a
+    visible warning and does not fail the build. Every other problem does.
+    """
     # ⚠️ Check this BEFORE building the request. `urllib.request.Request()` in
     # _post_json sits outside its own try, and on a relative URL it raises
     # ValueError("unknown url type: '/api/scan'") — which `except TransportError`
@@ -162,6 +234,27 @@ def call_scan(files: list[dict]) -> dict:
         )
         sys.exit(1)
 
+    if API_KEY:
+        headers = {"X-API-Key": API_KEY}
+    else:
+        token = github_oidc_token(API_URL)
+        if token is None:
+            if is_fork_pr():
+                skipped("GitHub does not give pull requests from forks an identity token, "
+                        "so the free scan can't run here. It runs on pull requests from "
+                        "branches in this repository.")
+                return None
+            print(
+                "::error::The free Arceo scan needs `id-token: write` in the workflow's "
+                "`permissions` (it lets GitHub vouch for this repo, so no API key is "
+                f"needed). Or set the `api-key` input. Setup: {SETUP_DOCS}",
+                file=sys.stderr,
+            )
+            sys.exit(1)
+        headers = {"X-GitHub-OIDC": token}
+        print("Free scan: GitHub vouches for this repo, no API key needed.", flush=True)
+
+    body = {"files": files, "threshold": THRESHOLD}
     url = f"{API_URL}/api/scan"
 
     try:
@@ -171,8 +264,15 @@ def call_scan(files: list[dict]) -> dict:
         sys.exit(1)
 
     if status == 401:
-        print("::error::API key rejected by Arceo (401). Check ARCEO_API_KEY secret.", file=sys.stderr)
+        if API_KEY:
+            print("::error::API key rejected by Arceo (401). Check ARCEO_API_KEY secret.", file=sys.stderr)
+        else:
+            print(f"::error::Arceo did not accept GitHub's identity token (401): "
+                  f"{_clean_cmd(_detail(text))}", file=sys.stderr)
         sys.exit(1)
+    if status == 429 and not API_KEY:
+        skipped(_detail(text) or "The free scan limit was reached.")
+        return None
     if status != 200:
         print(f"::error::Arceo returned {status}: {_clean_cmd(text[:500])}", file=sys.stderr)
         sys.exit(1)
@@ -239,6 +339,15 @@ def _post_json(url: str, headers: dict, payload: dict, timeout: float) -> tuple[
         headers={"Content-Type": "application/json", **headers,
                  "Content-Length": str(len(body))},
     )
+    return _send(req, timeout)
+
+
+def _get(url: str, headers: dict, timeout: float) -> tuple[int, str]:
+    """GET and return `(status_code, body_text)`, same error contract as _post_json."""
+    return _send(urllib.request.Request(url, method="GET", headers=headers), timeout)
+
+
+def _send(req: urllib.request.Request, timeout: float) -> tuple[int, str]:
     try:
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             return resp.status, resp.read().decode("utf-8", "replace")
@@ -247,6 +356,14 @@ def _post_json(url: str, headers: dict, payload: dict, timeout: float) -> tuple[
         return e.code, e.read().decode("utf-8", "replace")
     except Exception as e:  # URLError, socket.timeout, ssl.SSLError, ...
         raise TransportError(str(e)) from e
+
+
+def _detail(text: str) -> str:
+    """The `detail` of a FastAPI error body, or the raw text if it isn't one."""
+    try:
+        return str(json.loads(text).get("detail", ""))[:300]
+    except (json.JSONDecodeError, AttributeError):
+        return text[:300]
 
 
 def _md(s) -> str:
@@ -345,9 +462,9 @@ def render_markdown(result: dict) -> str:
 
     # Footer
     lines.append("---")
-    # arceo.dev has no DNS records; arceo.io is the canonical site (it is what
-    # the marketing site sets as its canonical/og:url) and it resolves.
-    lines.append("_Posted by [Arceo Agent Security](https://arceo.io). Tune the threshold or comment-mode in your workflow inputs._")
+    # arceoai.app is the site (website/lib/site.ts). This used to link arceo.io,
+    # which the site never used and we don't control, from every PR comment.
+    lines.append(f"_Posted by [Arceo Agent Security]({SETUP_DOCS}). Tune the threshold or comment-mode in your workflow inputs._")
     return "\n".join(lines)
 
 
@@ -403,6 +520,8 @@ def main() -> int:
 
     print(f"Scanning {len(files)} file(s) at {API_URL}/api/scan ...", flush=True)
     result = call_scan(files)
+    if result is None:
+        return 0  # skipped() already left a visible warning and summary
 
     markdown = render_markdown(result)
     print(markdown)

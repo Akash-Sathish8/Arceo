@@ -117,6 +117,13 @@
     @apply font-sans;
     -webkit-text-size-adjust: 100%;
     overflow-x: clip;
+    /* The top bar's links glide to their homepage section. */
+    scroll-behavior: smooth;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    html {
+      scroll-behavior: auto;
+    }
   }
   body {
     @apply bg-page text-ink antialiased;

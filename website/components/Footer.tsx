@@ -11,9 +11,10 @@ export default function Footer() {
           <span className="text-[13px] text-ink-3">© {new Date().getFullYear()} Arceo</span>
         </div>
         <nav aria-label="Footer" className="flex flex-wrap gap-x-6 gap-y-2 text-[14px] text-ink-2">
-          <Link href="/prompts" className="hover:text-ink">Prompts</Link>
-          <Link href="/security" className="hover:text-ink">Security</Link>
-          <Link href="/cost" className="hover:text-ink">Cost</Link>
+          <Link href="/#prompts" className="hover:text-ink">Prompts</Link>
+          <Link href="/#security" className="hover:text-ink">Security</Link>
+          <Link href="/#cost" className="hover:text-ink">Cost</Link>
+          <Link href="/github-action" className="hover:text-ink">GitHub Action</Link>
           <Link href="/book-demo" className="hover:text-ink">Book a demo</Link>
           <Link href="/trust" className="hover:text-ink">Trust</Link>
           <Link href="/subprocessors" className="hover:text-ink">Subprocessors</Link>

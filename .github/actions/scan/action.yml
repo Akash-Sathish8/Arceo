@@ -1,5 +1,5 @@
 name: 'Arceo Agent Security Scan'
-description: 'Scan AI agent code for blast radius and dangerous risk-label chains'
+description: 'Scan AI agent code for blast radius and dangerous action chains on every pull request. Free, no API key needed.'
 author: 'Arceo'
 branding:
   icon: 'shield'
@@ -7,14 +7,13 @@ branding:
 
 inputs:
   api-key:
-    description: 'Arceo API key (X-API-Key). Get one from your Arceo dashboard.'
-    required: true
-  api-url:
-    description: 'Arceo backend base URL'
+    description: 'Optional. An Arceo API key, for an Arceo workspace or a self-hosted server. Leave it out for the free scan, which needs `id-token: write` in the workflow permissions.'
     required: false
-    # No default: api.arceo.dev has never had a DNS record. Point this at your
-    # own instance.
     default: ''
+  api-url:
+    description: 'Arceo server URL. Defaults to hosted Arceo; set it only for a self-hosted server.'
+    required: false
+    default: 'https://app.arceoai.app'
   threshold:
     description: 'Fail build if max blast radius exceeds this (0-100)'
     required: false

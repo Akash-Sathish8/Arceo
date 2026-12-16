@@ -11,19 +11,12 @@ import { RiskScreen, EfficiencyScreen, CostScreen } from "./screens";
 
 /* The homepage's one picture: the product itself. A faithful copy of the app
    shell (sidebar, top bar, page) with three of its real screens behind tabs.
-   Nothing plays on its own; the visitor picks a tab. */
+   Nothing plays on its own; the visitor picks a tab. Prompts (Efficiency)
+   comes first and opens by default, like the sections below it (2026-12-16). */
 
-type View = "risk" | "efficiency" | "cost";
+type View = "efficiency" | "risk" | "cost";
 
 const VIEWS: { id: View; label: string; caption: string; crumb: string[]; nav: string }[] = [
-  {
-    id: "risk",
-    label: "Risk",
-    caption:
-      "Each agent gets a score out of 100 for what it could break. Arceo flags actions that are risky together, and warns you before a prompt gives away a password.",
-    crumb: ["Agents"],
-    nav: "agents",
-  },
   {
     id: "efficiency",
     label: "Efficiency",
@@ -31,6 +24,14 @@ const VIEWS: { id: View; label: string; caption: string; crumb: string[]; nav: s
       "Your team's prompts for everyday work, in one place. One click sends a prompt to Claude Code, ChatGPT, Cursor or Lovable with the text already typed in.",
     crumb: ["Prompts", "Library"],
     nav: "library",
+  },
+  {
+    id: "risk",
+    label: "Risk",
+    caption:
+      "Each agent gets a score out of 100 for what it could break. Arceo flags actions that are risky together, and warns you before a prompt gives away a password.",
+    crumb: ["Agents"],
+    nav: "agents",
   },
   {
     id: "cost",
@@ -69,7 +70,7 @@ const NAV: { group: string | null; items: NavItem[] }[] = [
   },
 ];
 
-export default function ProductWindow({ initial = "risk" }: { initial?: View }) {
+export default function ProductWindow({ initial = "efficiency" }: { initial?: View }) {
   const [view, setView] = useState<View>(initial);
   const current = VIEWS.find((v) => v.id === view)!;
 

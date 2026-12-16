@@ -3595,25 +3595,85 @@ def _score_in_memory(file_path: str, content: str, anthropic_client) -> dict | s
     }
 
 
+# The free GitHub Action (no Arceo account, no API key). Each scan spends our
+# Claude budget, so it is capped three ways: files per scan, scans per GitHub
+# account (the repository owner) per day, and scans across everyone per day.
+# All three are env-tunable; FREE_SCAN_GLOBAL_DAILY=0 switches free scans off.
+FREE_SCAN_MAX_FILES = int(os.getenv("FREE_SCAN_MAX_FILES", "25"))
+FREE_SCAN_OWNER_DAILY = int(os.getenv("FREE_SCAN_OWNER_DAILY", "50"))
+FREE_SCAN_GLOBAL_DAILY = int(os.getenv("FREE_SCAN_GLOBAL_DAILY", "1000"))
+_DAY = 86_400
+
+
+def _free_scan_caller(request: Request, n_files: int) -> dict:
+    """Admit a keyless scan from a GitHub Actions workflow, or raise.
+
+    The caller proves who it is with a GitHub-signed OIDC token (github_oidc.py),
+    so the daily cap is per GitHub account and can't be dodged by changing IP.
+    Size is checked before any quota is spent, so a malformed request costs the
+    caller nothing. The limiter fails closed: if Redis is down, free scans stop
+    rather than run uncapped on our bill.
+    """
+    import github_oidc
+
+    token = request.headers.get("X-GitHub-OIDC", "").strip()
+    if not token:
+        raise HTTPException(
+            status_code=401,
+            detail="Missing credentials. Send X-API-Key, or run the free GitHub Action "
+                   "with `id-token: write` permission (https://arceoai.app/github-action).")
+    try:
+        claims = github_oidc.verify(token)
+    except github_oidc.OIDCError as e:
+        logger.info("free scan: GitHub OIDC token refused (%s)", redaction.log_safe(e))
+        raise HTTPException(status_code=401, detail="GitHub identity token was not accepted.")
+
+    if n_files > FREE_SCAN_MAX_FILES:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Too many files (the free scan reads up to {FREE_SCAN_MAX_FILES} per run).")
+
+    owner_id = str(claims["repository_owner_id"])
+    if not shared_state.rate_limit_ok(f"free-scan:owner:{owner_id}", FREE_SCAN_OWNER_DAILY, _DAY):
+        raise HTTPException(
+            status_code=429,
+            detail=f"Free scan limit reached for {claims['repository_owner']} "
+                   f"({FREE_SCAN_OWNER_DAILY} scans a day). It frees up over the next 24 hours.")
+    if not shared_state.rate_limit_ok("free-scan:global", FREE_SCAN_GLOBAL_DAILY, _DAY):
+        raise HTTPException(
+            status_code=429,
+            detail="Free scans are at today's limit for everyone. Try again later.")
+
+    logger.info("free scan: repo=%s files=%d", claims["repository"], n_files)
+    return claims
+
+
 @app.post("/api/scan")
 def scan_files(req: ScanRequest, request: Request):
     """Scan agent files for security risk — dry-run, no DB writes.
 
-    Auth: requires X-API-Key header.
+    Auth, either:
+      - X-API-Key: an Arceo workspace key (customers, self-hosted), or
+      - X-GitHub-OIDC: a GitHub Actions identity token (the free action, capped
+        per GitHub account per day; see _free_scan_caller).
     Body: {files: [{path, content}], threshold?: int}
     Returns: summary + per-agent blast radius + dangerous chains.
     """
-    key_row = verify_api_key(request)
-    if not key_row:
-        raise HTTPException(status_code=401, detail="Missing or invalid X-API-Key")
-
-    # H2: rate-limit scan to prevent cost-amplification DoS via a leaked CI key
-    check_rate_limit(f"scan:{key_row['id']}")
-
     if not req.files:
         raise HTTPException(status_code=400, detail="No files provided")
-    if len(req.files) > 50:
-        raise HTTPException(status_code=400, detail="Too many files (max 50 per request)")
+
+    key_row = verify_api_key(request)
+    if key_row:
+        # H2: rate-limit scan to prevent cost-amplification DoS via a leaked CI key
+        check_rate_limit(f"scan:{key_row['id']}")
+        if len(req.files) > 50:
+            raise HTTPException(status_code=400, detail="Too many files (max 50 per request)")
+    elif request.headers.get("X-API-Key"):
+        # A key was sent but is wrong. Say so, rather than falling through to the
+        # free path and blaming a missing GitHub token.
+        raise HTTPException(status_code=401, detail="Missing or invalid X-API-Key")
+    else:
+        _free_scan_caller(request, len(req.files))
 
     api_key = os.getenv("ANTHROPIC_API_KEY")
     if not api_key:
