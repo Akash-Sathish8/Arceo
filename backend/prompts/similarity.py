@@ -2383,8 +2383,9 @@ def _view(org_id: Optional[str], public_only: bool) -> tuple:
         if org_id and not public_only:
             mine = _org_pool(conn, org_id, public.corpus)
             own_ids = frozenset(mine.by_id)
-            # A teammate's draft is theirs alone (store.draft_rule).
-            hidden = store.hidden_draft_ids(conn, org_id)
+            # A teammate's draft is theirs alone, and a group's prompts are its
+            # members' (store.prompt_rule).
+            hidden = store.hidden_prompt_ids(conn, org_id)
             if not store.community_on(org_id):
                 # Sharing outside the company is off: only the team's own prompts.
                 return [mine, public], (lambda e: e.public is False and e.id not in hidden)

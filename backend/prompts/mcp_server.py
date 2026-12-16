@@ -427,8 +427,9 @@ def _log(caller: agent_tokens.AgentCaller, action: str, resource: str, detail: s
 
 
 def _org_prompt_rows(org_id: str) -> list[dict]:
-    rule, rule_args = store.draft_rule(alias="")
     with get_db() as conn:
+        # No one else's drafts, no other groups' prompts (store.prompt_rule).
+        rule, rule_args = store.prompt_rule(alias="", conn=conn)
         rows = conn.execute(
             f"SELECT id, title, description, body, created_at FROM prompts WHERE org_id = %s AND {rule} "
             "ORDER BY updated_at DESC, id LIMIT %s", (org_id, *rule_args, MAX_LISTED_PROMPTS),

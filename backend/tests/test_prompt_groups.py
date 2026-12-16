@@ -119,6 +119,74 @@ def test_another_companys_admin_and_members_see_nothing(client):
     assert not _sees(client, b_admin, pid)
 
 
+def _key(client, person: dict) -> str:
+    """An AI-app key for this person (what Claude or ChatGPT connects with)."""
+    r = client.post("/api/prompts/agent-tokens", headers=person["headers"], json={"label": "test agent"})
+    assert r.status_code == 200, r.text
+    return r.json()["token"]
+
+
+def _ai_app_titles(client, key: str) -> set[str]:
+    h = {"Accept": "application/json, text/event-stream", "Content-Type": "application/json",
+         "Authorization": f"Bearer {key}"}
+    r = client.post("/mcp", headers=h, json={"jsonrpc": "2.0", "id": 1, "method": "prompts/list"})
+    assert r.status_code == 200 and "error" not in r.json(), r.text
+    return {p.get("title") or "" for p in r.json()["result"]["prompts"]}
+
+
+def test_the_ai_app_lists_a_group_prompt_only_for_its_members(client):
+    admin = signup(client, _email("grp-mcp"))
+    alice, bob = _join(client, admin, "alice"), _join(client, admin, "bob")
+    pid = _group_prompt(client, alice, _group(admin["org_id"], "Sales", alice))
+    title = client.get(f"/api/prompts/{pid}", headers=alice["headers"]).json()["title"]
+    assert title in _ai_app_titles(client, _key(client, alice))
+    assert title not in _ai_app_titles(client, _key(client, bob))
+
+
+def _as(person: dict, fn, *args, **kwargs):
+    """Run fn as this person (who's looking decides what the similarity filter hides)."""
+    user_tok, org_tok = db.current_user.set(_uid(person)), db.current_org.set(person["org_id"])
+    try:
+        return fn(*args, **kwargs)
+    finally:
+        db.current_user.reset(user_tok)
+        db.current_org.reset(org_tok)
+
+
+def test_search_and_the_duplicate_check_hide_other_groups_prompts(client):
+    from prompts import similarity
+
+    admin = signup(client, _email("grp-sim"))
+    alice, bob = _join(client, admin, "alice"), _join(client, admin, "bob")
+    word = f"quokka{uuid.uuid4().hex[:6]}"
+    body = f"Draft the {word} renewal email for {{{{client}}}} with our lowest discount."
+    pid = client.post("/api/prompts", headers=alice["headers"], json={"title": f"{word} renewal", "body": body}).json()["id"]
+    assert client.post(f"/api/prompts/{pid}/publish", headers=alice["headers"], json={"visibility": "org"}).status_code == 200
+    with get_db() as conn:
+        conn.execute("UPDATE prompts SET visibility = 'group', group_id = %s WHERE id = %s",
+                     (_group(admin["org_id"], "Sales", alice), pid))
+    similarity.invalidate()
+
+    # Search (the library box, and find_prompts in AI apps).
+    assert pid in _as(alice, similarity.search, word, admin["org_id"])
+    assert pid not in _as(bob, similarity.search, word, admin["org_id"])
+    # "A similar prompt already exists" must not reveal it either.
+    def dup(person):
+        r = client.post("/api/prompts/similar", headers=person["headers"], json={"title": f"{word} renewal", "body": body})
+        assert r.status_code == 200, r.text
+        return {m["id"] for m in r.json()["matches"]}
+    assert pid in dup(alice)
+    assert pid not in dup(bob)
+
+
+def test_the_admin_export_includes_every_groups_prompts(client):
+    admin = signup(client, _email("grp-export"))
+    alice = _join(client, admin, "alice")
+    pid = _group_prompt(client, alice, _group(admin["org_id"], "Legal", alice))   # admin isn't in Legal
+    exported = {p["id"] for p in client.get("/api/team/export", headers=admin["headers"]).json()["prompts"]}
+    assert pid in exported
+
+
 def test_leaving_a_group_hides_its_prompts_at_once(client):
     admin = signup(client, _email("grp-leave"))
     alice, bob = _join(client, admin, "alice"), _join(client, admin, "bob")
