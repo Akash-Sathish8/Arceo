@@ -205,7 +205,7 @@ All endpoints under `/api/*` require a Bearer JWT in `Authorization` unless flag
 ### SDK + scan
 - `POST /api/sdk/analyze-trace`
 - `POST /api/report` — Post-hoc reporting (unauthenticated)
-- `POST /api/scan` — **GitHub Action endpoint.** Auth: `X-API-Key`. Body: `{files: [{path, content}], threshold?: int}`. Returns: `{summary, agents}`. Verdict: `fail` when any critical chain OR `max_blast_radius > threshold`; `warn` within 20 points; else `pass`. **No DB writes** — pure read-side.
+- `POST /api/scan` — **GitHub Action endpoint.** Auth: `X-API-Key`, OR `X-GitHub-OIDC` (a GitHub Actions identity token, checked by `github_oidc.py`: the free, keyless action; capped by `FREE_SCAN_MAX_FILES` / `FREE_SCAN_OWNER_DAILY` / `FREE_SCAN_GLOBAL_DAILY`, and `FREE_SCAN_GLOBAL_DAILY=0` turns it off). Body: `{files: [{path, content}], threshold?: int}`. Returns: `{summary, agents}`. Verdict: `fail` only on distrust (critical chain, >25% unclassifiable actions, code execution, >25% unreadable files); `warn` when `max_blast_radius >= threshold - 20`; else `pass`. **No DB writes** — pure read-side.
 
 ### Mock sandbox
 - `POST /mock/session` / `ANY /mock/{tool}/{action}` / `GET /mock/session/{session_id}/trace` / `GET /mock/sessions` / `GET /mock/available`
@@ -349,10 +349,11 @@ Next.js 16 (Turbopack), React 19, TypeScript, Tailwind v4. Marketing site.
 Rebuilt 2026-11-12 (see `brain/Decisions/2026-11-12 Website remake (live).md`). shadcn (radix-nova, `components.json`) on the product's own tokens (zinc ink, #FAFAFA page, #2E2E2E primary, 6–8px radii, Inter). Light only, like the app.
 
 ### Routes (`app/`)
-- `page.tsx`: homepage = hero + `components/product/ProductWindow.tsx` (the app shell with Risk / Efficiency / Cost tabs, screens in `product/screens.tsx`) + a short close
-- `prompts/`, `p/[id]`, `c/[id]`: Arceo Prompts landing and public share pages (data via `lib/prompts.ts`)
-- `security/`, `book-demo/` (posts to `api/demo-request`)
-- `/pricing` was removed; `next.config.ts` redirects it to `/` (308)
+- `page.tsx`: the one-page homepage (2026-12-16) = hero + `components/product/ProductWindow.tsx` (the app shell with Efficiency / Risk / Cost tabs, Efficiency open first; screens in `product/screens.tsx`) + Prompts, Security and Cost sections (`components/landing/`, anchors `#prompts` `#security` `#cost`) + a short close
+- `github-action/`: the free GitHub Action's install page (workflow text and ref in `lib/githubAction.ts`); the hero's "Try our free GitHub Action" button links here
+- `p/[id]`, `c/[id]`: Arceo Prompts public share pages (data via `lib/prompts.ts`)
+- `book-demo/` (posts to `api/demo-request`), `trust/`, `subprocessors/`
+- `/pricing` was removed and redirects to `/`; `/prompts`, `/security`, `/cost` became homepage sections and redirect to their anchor (all 308, `next.config.ts`)
 
 ### Rules
 - All demo figures live in `lib/demo.ts` (the window and the OG image read it); keep them internally consistent
@@ -401,7 +402,7 @@ Customers add `.github/actions/scan` to scan agent code on every push/PR.
 - `.github/actions/scan/run.py` — runtime. Detects changed agent files, POSTs to `/api/scan`, posts PR comment + step summary, exits non-zero on `fail`
 - `.github/workflows/agent-security.yml` — dogfood workflow
 
-Backend contract — `POST /api/scan` documented above. Verdict logic: `fail` when any critical chain OR `max_blast_radius > threshold`; `warn` within 20 points; else `pass`. **No DB writes** — pure read-side. Helper: `_score_in_memory(file_path, content, anthropic_client)`.
+Backend contract — `POST /api/scan` documented above (verdict logic there). **Free mode:** with no `api-key`, the action asks GitHub for an OIDC token (needs `id-token: write`) with the Arceo URL as audience and sends it as `X-GitHub-OIDC`; `api-url` defaults to `https://app.arceoai.app`. Users pin `@v1`, a tag that must point at a commit containing this code. **No DB writes** — pure read-side. Helper: `_score_in_memory(file_path, content, anthropic_client)`.
 
 ---
 

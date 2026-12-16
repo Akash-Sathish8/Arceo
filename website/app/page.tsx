@@ -3,10 +3,16 @@ import { Button } from "@/components/ui/button";
 import Navbar from "@/components/Navbar";
 import Footer from "@/components/Footer";
 import ProductWindow from "@/components/product/ProductWindow";
+import GitHubMark from "@/components/github-action/GitHubMark";
+import PromptsSection from "@/components/landing/PromptsSection";
+import SecuritySection from "@/components/landing/SecuritySection";
+import CostSection from "@/components/landing/CostSection";
 import { APP_URL } from "@/lib/site";
 
-/* The whole homepage is the hero: a headline, one sentence, and the product
-   itself in a window with three tabs. Then a short close. */
+/* The whole site on one page (2026-12-16; /prompts, /security and /cost now
+   redirect to their section here). The hero: a headline and the product
+   itself in a window with three tabs. Then a section per area, each with its
+   own walk-through, in the top bar's order. Then a short close. */
 
 export default function Home() {
   return (
@@ -23,8 +29,13 @@ export default function Home() {
               <Button asChild className="h-11 px-5 text-[15px]">
                 <Link href="/book-demo">Book a demo</Link>
               </Button>
+              <Button asChild variant="outline" className="h-11 bg-white px-5 text-[15px]">
+                <Link href="/github-action">
+                  <GitHubMark className="size-4" /> Try our free GitHub Action
+                </Link>
+              </Button>
               {APP_URL && (
-                <Button asChild variant="outline" className="h-11 bg-white px-5 text-[15px]">
+                <Button asChild variant="ghost" className="h-11 px-4 text-[15px] font-normal text-ink-2">
                   <a href={`${APP_URL}/login`}>Sign in</a>
                 </Button>
               )}
@@ -35,6 +46,10 @@ export default function Home() {
             <ProductWindow />
           </div>
         </section>
+
+        <PromptsSection />
+        <SecuritySection />
+        <CostSection />
 
         <section className="border-t bg-white">
           <div className="container-site flex flex-col gap-8 py-14 sm:py-16 md:flex-row md:items-end md:justify-between">
