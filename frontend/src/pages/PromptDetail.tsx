@@ -15,7 +15,7 @@
 import { useCommunity } from "@/store/workspace"
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom"
-import { ArrowLeft, Copy, GitFork, Globe, Pencil, Plus, Send, Trash2, Users, X } from "lucide-react"
+import { ArrowLeft, Copy, GitFork, Globe, Layers, Pencil, Plus, Send, Trash2, Users, X } from "lucide-react"
 import ErrorState from "@/components/shared/ErrorState"
 import EmptyState from "@/components/shared/EmptyState"
 import { toast } from "@/components/shared/Toast"
@@ -35,6 +35,7 @@ import {
   type CostSummary, type DangerSummary, type FixResult, type Prompt, type PromptDraft, type VariableSpec,
 } from "@/lib/promptsApi"
 import { shareUrl } from "@/lib/shareUrl"
+import { useGroups, type Group } from "@/lib/groupsApi"
 import { getUser } from "@/lib/api"
 import { CATEGORIES, blankPlaceholder, fillPrompt, variablesIn } from "@/lib/promptFormat"
 import { needsDuplicateCheckOnSave, sendableDraft, toDraft, withServerDismissed } from "@/lib/promptDraft"
@@ -151,21 +152,43 @@ function OutputLength({ tokens, onChange }: { tokens: number | null; onChange: (
 }
 
 /** Owners: who can see it, and the share link. */
-/** Share with the team (or everyone, when the company allows it), or stop sharing. */
-function ShareButtons({ prompt, onShare, onUnshare, blocked }: {
+/** Share with the team, one group (any group for an admin, your own for anyone
+ *  else), or everyone when the company allows it; or stop sharing. */
+function ShareButtons({ prompt, groups, onShare, onUnshare, blocked }: {
   prompt: Prompt | null
-  onShare: (visibility: "public" | "org") => void
+  /** The groups this person may share with. */
+  groups: Group[]
+  onShare: (visibility: "public" | "org" | "group", groupId?: string) => void
   onUnshare: () => void
   blocked: boolean
 }) {
   // Outside sharing is the company's choice (Team page): off, only the team.
   const community = useCommunity()
+  const [picking, setPicking] = useState(false)
+  const [groupId, setGroupId] = useState("")
   const published = prompt?.status === "published"
   const link = published && prompt?.visibility === "public" ? shareUrl("p", prompt.id) : null
   if (!published) {
+    const only = groups.length === 1 ? groups[0] : null
     return (
       <>
         <Button icon={<Users size={15} />} onClick={() => onShare("org")} disabled={blocked}>Share with my team</Button>
+        {only && (
+          <Button variant="ghost" icon={<Layers size={15} />} onClick={() => onShare("group", only.id)} disabled={blocked}>Share with {only.name}</Button>
+        )}
+        {groups.length > 1 && !picking && (
+          <Button variant="ghost" icon={<Layers size={15} />} onClick={() => { setGroupId(groups[0].id); setPicking(true) }} disabled={blocked}>Share with a group</Button>
+        )}
+        {groups.length > 1 && picking && (
+          <span style={{ display: "inline-flex", gap: 6, alignItems: "center" }}>
+            <select aria-label="Group" value={groupId} onChange={(e) => setGroupId(e.target.value)}
+              style={{ ...FIELD, width: "auto", height: 36, padding: "0 8px" }}>
+              {groups.map((g) => <option key={g.id} value={g.id}>{g.name}</option>)}
+            </select>
+            <Button onClick={() => { onShare("group", groupId); setPicking(false) }} disabled={blocked || !groupId}>Share</Button>
+            <Button variant="ghost" onClick={() => setPicking(false)}>Cancel</Button>
+          </span>
+        )}
         {community && <Button variant="ghost" icon={<Globe size={15} />} onClick={() => onShare("public")} disabled={blocked}>Share with everyone</Button>}
       </>
     )
@@ -235,6 +258,11 @@ export default function PromptDetail() {
   const canWrite = (getUser()?.role ?? "") !== "viewer"
   const owned = isNew || !!prompt?.owned
   const mayEdit = owned && canWrite
+  // Groups: an admin may share with any of them, anyone else with their own (the server checks too).
+  const { groups, isAdmin } = useGroups()
+  const shareable = (groups ?? []).filter((g) => isAdmin || g.mine)
+  const groupName = (id?: string | null) => (id ? groups?.find((g) => g.id === id)?.name : undefined)
+  const sharedWith = prompt?.visibility === "group" ? (groupName(prompt.group_id) ?? "a group") : null
   // Owners open on the read view too; Edit (or ?edit=1) shows the form.
   const editing = canWrite && (isNew || (owned && search.get("edit") === "1"))
   // Each view has its own on-screen walkthrough (first visit, and "Show me how").
@@ -309,14 +337,15 @@ export default function PromptDetail() {
     }
   }
 
-  async function share(visibility: "public" | "org") {
+  async function share(visibility: "public" | "org" | "group", groupId?: string) {
     const saved = dirty.current || isNew ? await save({ stayEditing: true }) : prompt
     if (!saved) return
     try {
-      const p = await publishPrompt(saved.id, visibility)
+      const p = await publishPrompt(saved.id, visibility, groupId)
       forgetPrompt(saved.id)
       setPrompt(p); setDraft(toDraft(p))
-      toast(visibility === "public" ? "Shared with everyone" : "Shared with your team")
+      toast(visibility === "public" ? "Shared with everyone"
+        : visibility === "group" ? `Shared with ${groupName(groupId) ?? "the group"}` : "Shared with your team")
     } catch (e) {
       toast((e as Error).message, "error")
     }
@@ -442,7 +471,9 @@ export default function PromptDetail() {
   // ── Read view: two numbered steps and one big button ─────────────────────
   if (!editing && prompt) {
     const status = owned
-      ? (prompt.status === "published" ? (prompt.visibility === "org" ? "Shared with your team." : "Shared with everyone.") : "Only you can see this.")
+      ? (prompt.status === "published"
+          ? (sharedWith ? `Shared with ${sharedWith}.` : prompt.visibility === "org" ? "Shared with your team." : "Shared with everyone.")
+          : "Only you can see this.")
       : prompt.author_name ? `From ${prompt.author_name}.` : null
     const hasBlanks = names.length > 0
     return (
@@ -478,7 +509,7 @@ export default function PromptDetail() {
             {mayEdit ? (
               <>
                 <Button variant="secondary" style={OUTLINE} icon={<Pencil size={15} />} onClick={() => setEditing(true)}>Edit</Button>
-                <ShareButtons prompt={prompt} blocked={blocked} onShare={(v) => void share(v)} onUnshare={() => void onUnshare()} />
+                <ShareButtons prompt={prompt} groups={shareable} blocked={blocked} onShare={(v, g) => void share(v, g)} onUnshare={() => void onUnshare()} />
                 <Button variant="ghost" icon={<Trash2 size={15} />} onClick={onDelete}>
                   {confirmDelete ? "Confirm delete" : "Delete"}
                 </Button>
@@ -516,7 +547,7 @@ export default function PromptDetail() {
         title={isNew ? "Add a prompt" : "Edit prompt"}
         line={isNew
           ? "Private until you share."
-          : prompt?.status === "published" ? "Your team sees changes on save." : "Private until you share."}
+          : prompt?.status === "published" ? `${sharedWith ?? "Your team"} sees changes on save.` : "Private until you share."}
         action={!isNew ? <Button variant="ghost" icon={<X size={15} />} onClick={cancelEdit}>Cancel</Button> : undefined}
       />
 

@@ -86,7 +86,9 @@ export interface Prompt {
   tools: string[] | null
   expected_output_tokens: number | null
   tests?: QaSuite | null
-  visibility: "private" | "org" | "public"
+  visibility: "private" | "org" | "public" | "group"
+  /** The group it's shared with when visibility is "group" (groupsApi.ts). */
+  group_id?: string | null
   status: "draft" | "published"
   published_version: number
   parent_id: string | null
@@ -247,10 +249,11 @@ export const updatePrompt = (id: string, draft: PromptDraft) =>
 export const deletePrompt = (id: string) =>
   apiFetch<{ deleted: string }>(`/api/prompts/${encodeURIComponent(id)}`, { method: "DELETE" })
 
-/** Share a prompt. Only private details in the text stop it (409); nothing else needs accepting. */
-export const publishPrompt = (id: string, visibility: Prompt["visibility"]) =>
+/** Share a prompt. Only private details in the text stop it (409); nothing else needs accepting.
+ *  A group share names the group; editors may only use groups they're in (403). */
+export const publishPrompt = (id: string, visibility: Prompt["visibility"], groupId?: string) =>
   apiFetch<Prompt>(`/api/prompts/${encodeURIComponent(id)}/publish`, {
-    method: "POST", body: JSON.stringify({ visibility }),
+    method: "POST", body: JSON.stringify(visibility === "group" ? { visibility, group_id: groupId } : { visibility }),
   })
 
 export const unpublishPrompt = (id: string) =>

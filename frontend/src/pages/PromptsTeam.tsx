@@ -1,12 +1,13 @@
 /**
  * /prompts/team (admins): who's on the team, the invite links that bring new
- * people in, reset links for anyone locked out, and whether prompts can be
+ * people in, reset links for anyone locked out, groups (GroupsSection), and whether prompts can be
  * shared outside the company. Production has no email service, so every link
  * is shown once here for the admin to paste into Slack or email.
  */
 
 import { useCallback, useEffect, useState } from "react"
 import { Copy, Link2, Users } from "lucide-react"
+import GroupsSection from "@/components/prompts/GroupsSection"
 import { SimpleHeader } from "@/components/prompts/simple"
 import { useWalkthrough } from "@/components/prompts/Walkthrough"
 import ErrorState from "@/components/shared/ErrorState"
@@ -251,6 +252,8 @@ export default function PromptsTeam() {
           <p style={{ ...P, marginTop: 10 }}>Just you so far.</p>
         )}
       </section>
+
+      <GroupsSection members={members} />
 
       <details style={{ ...CARD, padding: "16px 20px" }}>
         <summary style={{ cursor: "pointer", fontSize: 15, fontWeight: 500, color: "var(--ink-700)" }}>Company settings</summary>
