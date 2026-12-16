@@ -88,6 +88,14 @@ const primaryBtnClass =
 const secondaryBtnClass =
   'text-[13px] font-medium text-gray-500 px-5 py-2.5 rounded-lg border border-gray-200 bg-transparent cursor-pointer hover:border-gray-900 hover:text-gray-900 transition-colors disabled:opacity-50 disabled:cursor-not-allowed'
 
+/** A button in the top bar, sized like the website navbar's (36px tall, 14px text). */
+const topBarBtnClass =
+  'h-9 px-4 text-[14px] font-medium text-gray-700 rounded-lg border border-gray-200 bg-white cursor-pointer hover:border-gray-900 hover:text-gray-900 transition-colors disabled:opacity-50 disabled:cursor-not-allowed'
+
+/** The main button inside a form column: as wide and as tall as the fields above it. */
+const formSubmitClass =
+  'flex items-center justify-center gap-1.5 w-full h-12 text-[15px] font-semibold text-white rounded-[10px] border-none cursor-pointer hover:opacity-90 transition-opacity disabled:opacity-60 disabled:cursor-not-allowed'
+
 const labelClass = 'text-[14px] font-semibold text-gray-700'
 
 const fieldClass =
@@ -97,11 +105,14 @@ const fieldClass =
 const ONBOARDING_STEPS = 3
 
 /** The bar across the top: the website's wordmark (same artwork and size as its
- *  navbar), and on sign-up steps how far along you are. */
-function OnboardingTop({ step }: { step?: 1 | 2 | 3 }) {
+ *  navbar), and on the right either how far along sign-up you are or `right`. */
+function OnboardingTop({ step, right }: { step?: 1 | 2 | 3; right?: React.ReactNode }) {
   return (
-    <div className="flex items-center justify-between gap-4 px-5 sm:px-10 py-5 border-b border-gray-100 flex-shrink-0">
+    // h-16, like the website's navbar, so the bar is the same height with or
+    // without a button in it and nothing jumps between screens.
+    <div className="flex items-center justify-between gap-4 h-16 px-5 sm:px-10 border-b border-gray-100 flex-shrink-0">
       <ArceoWordmark height={17} />
+      {!step && right}
       {step && (
         <div className="flex items-center gap-3">
           <span className="text-[12px] text-gray-400 font-medium whitespace-nowrap">Step {step} of {ONBOARDING_STEPS}</span>
@@ -116,10 +127,12 @@ function OnboardingTop({ step }: { step?: 1 | 2 | 3 }) {
 
 /** A sign-in or sign-up screen: the top bar, one column of content, and the
  *  buttons along the bottom. */
-function AuthScreen({ step, children, footer }: { step?: 1 | 2 | 3; children: React.ReactNode; footer: React.ReactNode }) {
+function AuthScreen({ step, topRight, children, footer }: {
+  step?: 1 | 2 | 3; topRight?: React.ReactNode; children: React.ReactNode; footer: React.ReactNode
+}) {
   return (
     <div className="min-h-screen flex flex-col bg-white font-sans">
-      <OnboardingTop step={step} />
+      <OnboardingTop step={step} right={topRight} />
       <div className="flex flex-col flex-1 items-start gap-6 px-6 sm:px-16 py-12 max-w-[640px] mx-auto w-full box-border">
         {children}
       </div>
@@ -434,16 +447,11 @@ export default function Login() {
   // inputMode still brings up the email keyboard.
 
   return (
-    <AuthScreen footer={<>
-      <button type="button" onClick={doLogin} disabled={loading} className={backBtnClass}>Try demo account</button>
-      <div className="flex items-center gap-2.5">
-        <button type="button" onClick={() => { setStep(1); setError(null) }} disabled={loading} className={secondaryBtnClass}>Sign up</button>
-        <button type="submit" form="signin" disabled={loading} className={primaryBtnClass} style={{ background: '#0f1117' }}>
-          {loading ? 'Signing in...' : 'Sign in'}{!loading && <ArrowRight size={14} />}
-        </button>
-      </div>
-    </>}>
-      <form id="signin" noValidate onSubmit={handleLoginSubmit} className="flex flex-col gap-4 w-full">
+    <AuthScreen
+      topRight={<button type="button" onClick={() => { setStep(1); setError(null) }} disabled={loading} className={topBarBtnClass}>Sign up</button>}
+      footer={<button type="button" onClick={doLogin} disabled={loading} className={backBtnClass}>Try demo account</button>}
+    >
+      <form noValidate onSubmit={handleLoginSubmit} className="flex flex-col gap-4 w-full">
         <ScreenTitle title="Welcome back" sub="Sign in to access your dashboard." />
         <div className="flex flex-col gap-[7px]">
           <label htmlFor="signin-email" className={labelClass}>Email</label>
@@ -453,6 +461,9 @@ export default function Login() {
         <PasswordField id="signin-password" value={password} onChange={setPassword} autoComplete="current-password"
           shown={showPassword} onToggle={() => setShowPassword((s) => !s)} />
         {error && <ErrorNote text={error} />}
+        <button type="submit" disabled={loading} className={formSubmitClass} style={{ background: '#0f1117' }}>
+          {loading ? 'Signing in...' : 'Sign in'}{!loading && <ArrowRight size={14} />}
+        </button>
         {mailOn && (
           <a href="/login?for=prompts&mode=forgot" className="w-fit text-[13px] text-gray-500 hover:text-gray-900 transition-colors">
             Forgot password?
