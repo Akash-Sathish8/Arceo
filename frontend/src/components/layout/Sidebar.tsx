@@ -76,6 +76,7 @@ export default function Sidebar({ drawer = false }: { drawer?: boolean }): React
   // The simple Prompts app shows only what a Prompts customer uses.
   const prompts = usePromptsMode();
   const role = getUser()?.role;
+  const roleLabel = role === "admin" ? "Admin" : role === "editor" ? "Editor" : role === "viewer" ? "Viewer" : null;
 
   useEffect(() => {
     if (!isLoggedIn() || prompts) return;
@@ -258,7 +259,10 @@ export default function Sidebar({ drawer = false }: { drawer?: boolean }): React
           {!collapsed && (
             <div className="flex flex-col min-w-0 flex-1">
               <span className="text-body font-semibold truncate text-rail-primary">{user?.email ?? ""}</span>
-              <span className="text-meta text-rail-secondary truncate">{orgName}</span>
+              {/* The company, then this account's role in it: "Acme · Admin". */}
+              <span className="text-meta text-rail-secondary truncate" title={roleLabel ? `${orgName} · ${roleLabel}` : orgName}>
+                {orgName}{roleLabel && <> · {roleLabel}</>}
+              </span>
             </div>
           )}
           <button

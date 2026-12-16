@@ -170,7 +170,7 @@ _SEEN_TITLE = "CASE WHEN p.org_id = %s THEN p.title ELSE COALESCE(v.title, p.tit
 _BLANK_SQL = r"'\{\{\s*[A-Za-z_][A-Za-z0-9_]*\s*\}\}'"
 _PROMPT_LIST_COLS = (
     "p.id, p.org_id, p.author_id, p.author_name, " + _SEEN_TITLE + " AS title, p.description, p.use_case, "
-    "p.visibility, p.status, p.published_version, p.parent_id, "
+    "p.visibility, p.group_id, p.status, p.published_version, p.parent_id, "
     "CASE WHEN p.org_id = %s THEN p.cost_summary ELSE COALESCE(v.cost, p.cost_summary) END AS cost_summary, "
     "CASE WHEN p.org_id = %s THEN p.danger_summary ELSE COALESCE(v.danger, p.danger_summary) END AS danger_summary, "
     "CASE WHEN p.org_id = %s THEN p.reliability ELSE v.reliability END AS reliability, "

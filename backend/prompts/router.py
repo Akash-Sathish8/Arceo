@@ -85,6 +85,26 @@ class PromptWrite(BaseModel):
 OUTSIDE_SHARING_OFF = "Sharing outside your company is off. An admin can turn it on on the Team page."
 
 
+def _share_group(req: "PublishRequest", user: dict) -> Optional[str]:
+    """The group_id to store: the chosen group when sharing with one, else None
+    (sharing with the team or everyone takes a prompt out of its group). The
+    group must be this company's; an admin may use any of them, anyone else
+    only a group they're in."""
+    if req.visibility != "group":
+        return None
+    if not req.group_id:
+        raise HTTPException(status_code=400, detail="Pick a group.")
+    with get_db() as conn:
+        found = conn.execute("SELECT 1 FROM prompt_groups WHERE id = %s AND org_id = %s",
+                             (req.group_id, _org(user))).fetchone()
+        if not found:
+            raise HTTPException(status_code=404, detail="Group not found")
+        _, is_admin, groups = store._viewer_access(user.get("sub"), conn)
+    if not is_admin and req.group_id not in groups:
+        raise HTTPException(status_code=403, detail="You can only share with a group you're in.")
+    return req.group_id
+
+
 def _outside_sharing_allowed(visibility: str, user: dict) -> None:
     """Sharing with everyone needs the company's "share outside" switch (0020)."""
     if visibility == "public" and not store.community_on(_org(user)):
@@ -92,9 +112,12 @@ def _outside_sharing_allowed(visibility: str, user: dict) -> None:
 
 
 class PublishRequest(BaseModel):
-    # Sharing goes to the team or to everyone; "private" isn't sharing (it would
-    # mark the prompt published, which shows it to the whole team).
-    visibility: Literal["org", "public"] = "public"
+    # Sharing goes to the team, to one group in it, or to everyone; "private"
+    # isn't sharing (it would mark the prompt published, which shows it to the
+    # whole team).
+    visibility: Literal["org", "public", "group"] = "public"
+    # Only with visibility "group": which of the company's groups (0023).
+    group_id: Optional[str] = Field(default=None, max_length=80)
     # Accepted and ignored: sharing no longer asks authors to accept a risk
     # rating. Older clients still send it, so it must not become a 422.
     acknowledge_risk: bool = False
@@ -437,6 +460,7 @@ def publish_prompt(prompt_id: str, req: PublishRequest, user: dict = Depends(get
     _require_editor(user)
     p = _owned(prompt_id, user)
     _outside_sharing_allowed(req.visibility, user)
+    group_id = _share_group(req, user)
     _, _, reliability = qa.latest_measurements(prompt_id, _org(user))
     if p.get("reliability") is None:
         reliability = None  # the text changed since that test run
@@ -455,7 +479,7 @@ def publish_prompt(prompt_id: str, req: PublishRequest, user: dict = Depends(get
             "cost": cost, "danger": danger, "reliability": reliability, "created_at": ts,
         })
         store.update_prompt(conn, prompt_id, _org(user), {
-            "visibility": req.visibility, "status": "published", "published_version": version,
+            "visibility": req.visibility, "group_id": group_id, "status": "published", "published_version": version,
             "cost_summary": cost, "danger_summary": danger, "updated_at": ts,
         })
     return store.get_prompt(prompt_id, _org(user))
@@ -610,7 +634,7 @@ def unpublish_prompt(prompt_id: str, user: dict = Depends(get_current_user)):
     _owned(prompt_id, user)
     with get_db() as conn:
         store.update_prompt(conn, prompt_id, _org(user),
-                            {"status": "draft", "visibility": "private", "updated_at": store.now()})
+                            {"status": "draft", "visibility": "private", "group_id": None, "updated_at": store.now()})
     return store.get_prompt(prompt_id, _org(user))
 
 

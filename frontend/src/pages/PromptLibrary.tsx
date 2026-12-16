@@ -5,6 +5,10 @@
  * a "How it works" strip, and a walkthrough that runs by itself the first time
  * ("Show me how" in the top bar runs it again). Cost, categories, sorting and
  * one-click Send live on the prompt itself, not on the cards.
+ *
+ * Groups (0023): a card shared with a group wears its name, and a row of the
+ * viewer's groups (every group, for an admin) filters the cards to one group
+ * and says who's in it.
  */
 
 import { getUser } from "@/lib/api"
@@ -22,6 +26,7 @@ import { useWalkthrough } from "@/components/prompts/Walkthrough"
 import { HowItWorks, OUTLINE, SimpleHeader } from "@/components/prompts/simple"
 import { CARD, PAGE_PAD, Pill, SegControl } from "@/components/prompts/ui"
 import { listPrompts, type PromptListItem } from "@/lib/promptsApi"
+import { peopleLine, useGroups, type Group } from "@/lib/groupsApi"
 import { cardCost, orderForView } from "@/lib/promptLibrary"
 
 type Scope = "all" | "public"
@@ -35,7 +40,11 @@ const SCOPES = [
 // A click on one of these inside a card is that control's, not the card's.
 const INTERACTIVE = "a, button, input, textarea, select, summary, [role='button']"
 
-function PromptCard({ p, href, onOpen, tour }: { p: PromptListItem; href: string; onOpen: () => void; tour?: boolean }) {
+function PromptCard({ p, href, onOpen, tour, groupName }: {
+  p: PromptListItem; href: string; onOpen: () => void; tour?: boolean
+  /** The group it's shared with, when it is. */
+  groupName?: string
+}) {
   // One card = a name, one line on what it does, and one big Use button.
   return (
     <div
@@ -55,6 +64,7 @@ function PromptCard({ p, href, onOpen, tour }: { p: PromptListItem; href: string
           {p.title}
         </Link>
         {p.owned && p.status === "draft" && <Pill>Only you</Pill>}
+        {p.visibility === "group" && p.status === "published" && <Pill>{groupName ?? "Group"}</Pill>}
       </div>
       {p.description && (
         <p title={p.description} style={{
@@ -73,6 +83,32 @@ function PromptCard({ p, href, onOpen, tour }: { p: PromptListItem; href: string
   )
 }
 
+/** The viewer's groups as a row of choices: "All prompts", then one per group. */
+function GroupFilter({ groups, value, onChange }: { groups: Group[]; value: string | null; onChange: (id: string | null) => void }) {
+  const chip = (on: boolean): React.CSSProperties => ({
+    height: 32, padding: "0 12px", borderRadius: 8, fontSize: 14, cursor: "pointer",
+    border: `1px solid ${on ? "var(--ink-900)" : "var(--line)"}`,
+    background: on ? "var(--ink-900)" : "var(--card, #fff)", color: on ? "var(--paper, #fff)" : "var(--ink-700)",
+  })
+  const current = groups.find((g) => g.id === value)
+  return (
+    <div style={{ marginBottom: 18 }}>
+      <div role="group" aria-label="Groups" style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center" }}>
+        <span style={{ fontSize: 14, color: "var(--ink-500)", marginRight: 4 }}>Groups</span>
+        <button type="button" style={chip(value === null)} aria-pressed={value === null} onClick={() => onChange(null)}>All prompts</button>
+        {groups.map((g) => (
+          <button key={g.id} type="button" style={chip(value === g.id)} aria-pressed={value === g.id} onClick={() => onChange(g.id)}>{g.name}</button>
+        ))}
+      </div>
+      {current && (
+        <p style={{ fontSize: 14, color: "var(--ink-500)", margin: "8px 0 0" }}>
+          {current.name}: {peopleLine(current.members, 5)}.
+        </p>
+      )}
+    </div>
+  )
+}
+
 export default function PromptLibrary() {
   const canWrite = (getUser()?.role ?? "") !== "viewer"
   const navigate = useNavigate()
@@ -82,6 +118,9 @@ export default function PromptLibrary() {
   const [error, setError] = useState<string | null>(null)
   const [reload, setReload] = useState(0)
   const [starters, setStarters] = useState(false)
+  const { groups } = useGroups()
+  const [groupId, setGroupId] = useState<string | null>(null)
+  const groupName = (id?: string | null) => (id ? groups?.find((g) => g.id === id)?.name : undefined)
   // Other companies' prompts only when this company shares outside itself (Team page switch, off by default).
   const community = useWorkspaceStore((s) => s.community)
   const loadWorkspace = useWorkspaceStore((s) => s.load)
@@ -99,7 +138,9 @@ export default function PromptLibrary() {
   }, [scope, q, reload])
 
   const searching = q.trim().length > 0
-  const shown = useMemo(() => orderForView(items ?? [], "recent", searching, (p) => cardCost(p).value), [items, searching])
+  const ordered = useMemo(() => orderForView(items ?? [], "recent", searching, (p) => cardCost(p).value), [items, searching])
+  // One group's prompts, when a group is picked in the Groups row.
+  const shown = groupId ? ordered.filter((p) => p.visibility === "group" && p.group_id === groupId) : ordered
 
   // The walkthrough runs by itself the first time, once the cards are on screen.
   const admin = getUser()?.role === "admin"
@@ -137,6 +178,7 @@ export default function PromptLibrary() {
         {community && <SegControl options={SCOPES} value={scope} onChange={setScope} />}
       </div>
       )}
+      {scope === "all" && groups && groups.length > 0 && <GroupFilter groups={groups} value={groupId} onChange={setGroupId} />}
 
       {error ? (
         <ErrorState message={error} onRetry={() => setReload((n) => n + 1)} />
@@ -147,7 +189,7 @@ export default function PromptLibrary() {
       ) : shown.length === 0 ? (
         <EmptyState
           icon={<ScrollText size={22} />}
-          title={searching ? "No matches" : scope === "public" ? "Nothing shared yet" : "No prompts yet"}
+          title={searching ? "No matches" : groupId ? `Nothing shared with ${groupName(groupId) ?? "this group"} yet` : scope === "public" ? "Nothing shared yet" : "No prompts yet"}
           body={searching ? "Try fewer words." : !canWrite ? "Your team's prompts land here." :
             "Save what you ask AI every week."}
           action={searching || !canWrite ? undefined : (
@@ -159,7 +201,9 @@ export default function PromptLibrary() {
         />
       ) : (
         <div style={GRID}>
-          {shown.map((p, i) => <PromptCard key={p.id} p={p} tour={i === 0} href={`/prompts/${p.id}`} onOpen={() => navigate(`/prompts/${p.id}`)} />)}
+          {shown.map((p, i) => (
+            <PromptCard key={p.id} p={p} tour={i === 0} groupName={groupName(p.group_id)} href={`/prompts/${p.id}`} onOpen={() => navigate(`/prompts/${p.id}`)} />
+          ))}
         </div>
       )}
     </div>

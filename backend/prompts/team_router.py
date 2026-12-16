@@ -33,6 +33,7 @@ from typing import Literal, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request
 from fastapi.responses import Response
+from psycopg import errors as psycopg_errors
 from pydantic import BaseModel, Field
 
 from auth import create_token, get_current_user, hash_password, resolve_token_expiry_hours
@@ -463,6 +464,162 @@ def set_sharing(req: SharingRequest, user: dict = Depends(get_current_user)):
     from . import similarity
     similarity.invalidate()
     return {"community": req.community, "now_team_only": downgraded}
+
+
+# ── groups inside the company (0023) ─────────────────────────────────────
+# Admins make groups (Sales, Support...) and choose who is in them. A prompt
+# shared with a group is seen by its members, its author and admins
+# (store.prompt_rule). Everyone signed in can list the groups THEY are in, and
+# who else is in them; admins get every group. Writes are admin-only twice over:
+# _admin here, and main._RBAC_ADMIN_PREFIXES for every write under /api/team.
+# Paths stay under /groups/ so they never look like main.py's /{user_id}/... ones.
+
+class GroupNameRequest(BaseModel):
+    name: str = Field(..., min_length=1, max_length=60)
+
+
+class GroupMembersRequest(BaseModel):
+    user_ids: list[str] = Field(default_factory=list, max_length=500)
+
+
+def _group_name(raw: str) -> str:
+    # The unique index ignores case and outer spaces; inner runs of spaces are
+    # squeezed here so "Sales  team" and "Sales team" are one name too.
+    name = " ".join(raw.split())
+    if not name:
+        raise HTTPException(status_code=400, detail="Give the group a name.")
+    return name
+
+
+def _taken(name: str) -> HTTPException:
+    return HTTPException(status_code=409, detail=f'There\'s already a group called "{name}".')
+
+
+def _group_row(conn, org_id: str, group_id: str) -> dict:
+    row = conn.execute("SELECT id, name, created_at FROM prompt_groups WHERE id = %s AND org_id = %s",
+                       (group_id, org_id)).fetchone()
+    if row is None:
+        raise HTTPException(status_code=404, detail="Group not found")
+    return dict(row)
+
+
+def _groups_view(conn, org_id: str, viewer: str, is_admin: bool, only: Optional[str] = None) -> list[dict]:
+    """Every group in the company (admins) or just the viewer's own, each with
+    its people (removed people left out) and how many prompts are shared with it."""
+    groups = conn.execute(
+        "SELECT id, name, created_at FROM prompt_groups WHERE org_id = %s"
+        + (" AND id = %s" if only else "") + " ORDER BY lower(name)",
+        (org_id, only) if only else (org_id,)).fetchall()
+    people = conn.execute(
+        "SELECT m.group_id, u.id, u.name, u.email FROM prompt_group_members m "
+        "JOIN users u ON u.id = m.user_id AND u.org_id = m.org_id "
+        "WHERE m.org_id = %s AND u.disabled_at IS NULL ORDER BY lower(COALESCE(u.name, u.email))",
+        (org_id,)).fetchall()
+    counts = {r["group_id"]: r["n"] for r in conn.execute(
+        "SELECT group_id, COUNT(*) AS n FROM prompts WHERE org_id = %s AND visibility = 'group' "
+        "AND group_id IS NOT NULL GROUP BY group_id", (org_id,)).fetchall()}
+    by_group: dict[str, list[dict]] = {}
+    for p in people:
+        by_group.setdefault(p["group_id"], []).append(
+            {"id": p["id"], "name": p["name"] or p["email"], "is_self": p["id"] == viewer})
+    out = []
+    for g in groups:
+        members = by_group.get(g["id"], [])
+        mine = any(m["is_self"] for m in members)
+        if not is_admin and not mine:
+            continue
+        out.append({"id": g["id"], "name": g["name"], "created_at": g["created_at"], "members": members,
+                    "prompt_count": counts.get(g["id"], 0), "mine": mine})
+    return out
+
+
+@router.get("/groups")
+def list_groups(user: dict = Depends(get_current_user)):
+    viewer = user.get("sub")
+    with get_db() as conn:
+        org_id, is_admin, _ = store._viewer_access(viewer, conn)
+        if not org_id:
+            return {"groups": [], "is_admin": False}
+        return {"groups": _groups_view(conn, org_id, viewer, is_admin), "is_admin": is_admin}
+
+
+@router.post("/groups")
+def create_group(req: GroupNameRequest, user: dict = Depends(get_current_user)):
+    org_id = _admin(user)
+    name = _group_name(req.name)
+    gid = store.new_id("grp")
+    try:
+        with get_db() as conn:
+            conn.execute("INSERT INTO prompt_groups (id, org_id, name, created_by, created_at) "
+                         "VALUES (%s, %s, %s, %s, %s)", (gid, org_id, name, user["sub"], store.now()))
+            log_audit(conn, user["sub"], user.get("email"), "TEAM_GROUP_CREATED", resource=gid,
+                      detail=name, org_id=org_id)
+    except psycopg_errors.UniqueViolation:
+        raise _taken(name)
+    with get_db() as conn:
+        return _groups_view(conn, org_id, user["sub"], True, only=gid)[0]
+
+
+@router.patch("/groups/{group_id}")
+def rename_group(req: GroupNameRequest, group_id: str = Path(..., max_length=80),
+                 user: dict = Depends(get_current_user)):
+    org_id = _admin(user)
+    name = _group_name(req.name)
+    try:
+        with get_db() as conn:
+            _group_row(conn, org_id, group_id)
+            conn.execute("UPDATE prompt_groups SET name = %s, updated_at = %s WHERE id = %s AND org_id = %s",
+                         (name, store.now(), group_id, org_id))
+            log_audit(conn, user["sub"], user.get("email"), "TEAM_GROUP_RENAMED", resource=group_id,
+                      detail=name, org_id=org_id)
+    except psycopg_errors.UniqueViolation:
+        raise _taken(name)
+    with get_db() as conn:
+        return _groups_view(conn, org_id, user["sub"], True, only=group_id)[0]
+
+
+@router.put("/groups/{group_id}/members")
+def set_group_members(req: GroupMembersRequest, group_id: str = Path(..., max_length=80),
+                      user: dict = Depends(get_current_user)):
+    """Replace who is in the group with exactly these people (a checklist saves
+    as one call). Everyone must be a current member of this company."""
+    org_id = _admin(user)
+    wanted = list(dict.fromkeys(req.user_ids))
+    with get_db() as conn:
+        _group_row(conn, org_id, group_id)
+        if wanted:
+            found = {r["id"] for r in conn.execute(
+                "SELECT id FROM users WHERE org_id = %s AND disabled_at IS NULL AND id = ANY(%s)",
+                (org_id, wanted)).fetchall()}
+            if len(found) != len(wanted):
+                raise HTTPException(status_code=400, detail="Only people on your team can be in a group.")
+        conn.execute("DELETE FROM prompt_group_members WHERE group_id = %s AND org_id = %s", (group_id, org_id))
+        ts = store.now()
+        for uid in wanted:
+            conn.execute("INSERT INTO prompt_group_members (group_id, user_id, org_id, added_by, added_at) "
+                         "VALUES (%s, %s, %s, %s, %s)", (group_id, uid, org_id, user["sub"], ts))
+        log_audit(conn, user["sub"], user.get("email"), "TEAM_GROUP_MEMBERS", resource=group_id,
+                  detail=f"{len(wanted)} people", org_id=org_id)
+        return _groups_view(conn, org_id, user["sub"], True, only=group_id)[0]
+
+
+@router.delete("/groups/{group_id}")
+def delete_group(group_id: str = Path(..., max_length=80), user: dict = Depends(get_current_user)):
+    """Delete a group. Its prompts go back to being their authors' drafts (the
+    Team page warns with the count first), and its member list goes with it."""
+    org_id = _admin(user)
+    with get_db() as conn:
+        g = _group_row(conn, org_id, group_id)
+        unshared = conn.execute(
+            "UPDATE prompts SET status = 'draft', visibility = 'private', group_id = NULL, updated_at = %s "
+            "WHERE org_id = %s AND group_id = %s", (store.now(), org_id, group_id)).rowcount
+        conn.execute("DELETE FROM prompt_group_members WHERE group_id = %s AND org_id = %s", (group_id, org_id))
+        conn.execute("DELETE FROM prompt_groups WHERE id = %s AND org_id = %s", (group_id, org_id))
+        log_audit(conn, user["sub"], user.get("email"), "TEAM_GROUP_DELETED", resource=group_id,
+                  detail=f"{g['name']}; {unshared} prompts back to drafts", org_id=org_id)
+    from . import similarity
+    similarity.invalidate()
+    return {"deleted": group_id, "prompts_unshared": unshared}
 
 
 # ── pre-login: open a link ───────────────────────────────────────────────
