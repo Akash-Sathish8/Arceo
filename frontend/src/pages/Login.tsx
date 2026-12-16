@@ -324,10 +324,33 @@ const backBtnClass =
 const primaryBtnClass =
   'flex items-center gap-1.5 text-sm font-semibold text-white px-6 py-2.5 rounded-lg border-none cursor-pointer hover:opacity-90 transition-opacity disabled:opacity-60 disabled:cursor-not-allowed'
 
+// Sign-up steps: 1 intro, 2 account, 3 starter agents.
+const ONBOARDING_STEPS = 3
+
+/** The bar across the top of each sign-up step: the logo, and how far along you are. */
+function OnboardingTop({ step }: { step: 1 | 2 | 3 }) {
+  return (
+    <div className="flex items-center justify-between px-10 py-5 border-b border-gray-100 flex-shrink-0">
+      <div className="flex items-center gap-2">
+        <div className="w-7 h-7 rounded-md flex items-center justify-center" style={{ background: '#0f1117' }}>
+          <ShieldLogo size={16} color="#fff" />
+        </div>
+        <span className="text-[15px] font-bold tracking-tight text-gray-900">Arceo</span>
+      </div>
+      <div className="flex items-center gap-3">
+        <span className="text-[12px] text-gray-400 font-medium">Step {step} of {ONBOARDING_STEPS}</span>
+        <div className="w-40 h-1.5 bg-gray-100 rounded-full overflow-hidden">
+          <div className="h-full rounded-full transition-all duration-500" style={{ width: `${Math.round((step / ONBOARDING_STEPS) * 100)}%`, background: '#0f1117' }} />
+        </div>
+      </div>
+    </div>
+  )
+}
+
 // ── Component ──────────────────────────────────────────────────────────────
 
 export default function Login() {
-  const [step, setStep] = useState<0 | 1 | 2>(0)
+  const [step, setStep] = useState<0 | 1 | 2 | 3>(0)
   const [mailOn, setMailOn] = useState(false)
   useEffect(() => { void emailOn().then(setMailOn) }, [])
   const [selectedTypes, setSelectedTypes] = useState<AgentTypeId[]>([])
@@ -386,40 +409,45 @@ export default function Login() {
 
   const handleLoginSubmit = async (e: React.FormEvent) => { e.preventDefault(); await doLogin() }
 
-  // "Get started" creates the account and adds the chosen starter agents;
-  // "Skip for now" creates the account without them. Neither ever signs in to
-  // the shared demo account (see lib/signup.ts).
+  // Signing up: step 2 creates the account and signs in ("Create account");
+  // step 3 only adds starter agents, so "Skip for now" just goes in. Nothing
+  // here ever signs in to the shared demo account (see lib/signup.ts).
   const postJson: PostJson = (path, body) =>
     apiFetch(path, { method: 'POST', body: JSON.stringify(body), skipLogoutOn401: true })
 
-  const doGetStarted = async (addStarterAgents: boolean) => {
+  const doCreateAccount = async () => {
     setLoading(true); setError(null)
     try {
       const data = await createAccount<LoginResponse>(email, password, postJson)
       setToken(data.token); setUser(data.user)
       markDemoSession(false)
-      const starters = addStarterAgents ? selectedTypes.filter((id) => id !== 'custom' && AGENT_TYPE_TEMPLATES[id]) : []
-      let created = 0
-      for (const typeId of starters) {
-        const tmpl = AGENT_TYPE_TEMPLATES[typeId]
-        try {
-          await apiFetch('/api/authority/agents', {
-            method: 'POST',
-            body: JSON.stringify({ name: tmpl.name, description: tmpl.description, tools: templateToTools(tmpl.tools) }),
-          })
-          created++
-        } catch { /* non-fatal — surfaced in aggregate below */ }
-      }
-      const wanted = starters.length
-      if (wanted > 0 && created < wanted) {
-        toast(`Signed in, but ${wanted - created} of ${wanted} starter agents couldn't be created`, 'error')
-      }
-      navigate('/')
+      setStep(3)
     } catch (err) {
       // createAccount's messages already say what went wrong in plain words.
       setError(err instanceof Error ? err.message : 'Something went wrong. Please try again.')
     }
     setLoading(false)
+  }
+
+  const doAddStarterAgents = async () => {
+    setLoading(true)
+    const starters = selectedTypes.filter((id) => id !== 'custom' && AGENT_TYPE_TEMPLATES[id])
+    let created = 0
+    for (const typeId of starters) {
+      const tmpl = AGENT_TYPE_TEMPLATES[typeId]
+      try {
+        await apiFetch('/api/authority/agents', {
+          method: 'POST',
+          body: JSON.stringify({ name: tmpl.name, description: tmpl.description, tools: templateToTools(tmpl.tools) }),
+        })
+        created++
+      } catch { /* non-fatal — surfaced in aggregate below */ }
+    }
+    if (starters.length > 0 && created < starters.length) {
+      toast(`Signed in, but ${starters.length - created} of ${starters.length} starter agents couldn't be created`, 'error')
+    }
+    setLoading(false)
+    navigate('/')
   }
 
   const toggleType = (id: AgentTypeId) =>
@@ -444,20 +472,7 @@ export default function Login() {
   if (step === 1) {
     return (
       <div className="min-h-screen flex flex-col bg-white font-sans">
-        <div className="flex items-center justify-between px-10 py-5 border-b border-gray-100 flex-shrink-0">
-          <div className="flex items-center gap-2">
-            <div className="w-7 h-7 rounded-md flex items-center justify-center" style={{ background: '#0f1117' }}>
-              <ShieldLogo size={16} color="#fff" />
-            </div>
-            <span className="text-[15px] font-bold tracking-tight text-gray-900">Arceo</span>
-          </div>
-          <div className="flex items-center gap-3">
-            <span className="text-[12px] text-gray-400 font-medium">Step 1 of 2</span>
-            <div className="w-40 h-1.5 bg-gray-100 rounded-full overflow-hidden">
-              <div className="h-full rounded-full transition-all duration-500" style={{ width: '50%', background: '#0f1117' }} />
-            </div>
-          </div>
-        </div>
+        <OnboardingTop step={1} />
         <div className="flex flex-1 items-center gap-16 px-16 py-12 max-w-[1120px] mx-auto w-full box-border">
           <div className="flex-1 max-w-[440px]">
             <h1 className="text-[26px] font-bold leading-snug text-gray-900 mb-2">Get started with Arceo</h1>
@@ -529,30 +544,17 @@ export default function Login() {
     )
   }
 
-  // ── Step 2 ────────────────────────────────────────────────────────────────
+  // ── Step 2: the account ───────────────────────────────────────────────────
 
   if (step === 2) {
     return (
       <div className="min-h-screen flex flex-col bg-white font-sans">
-        <div className="flex items-center justify-between px-10 py-5 border-b border-gray-100 flex-shrink-0">
-          <div className="flex items-center gap-2">
-            <div className="w-7 h-7 rounded-md flex items-center justify-center" style={{ background: '#0f1117' }}>
-              <ShieldLogo size={16} color="#fff" />
-            </div>
-            <span className="text-[15px] font-bold tracking-tight text-gray-900">Arceo</span>
-          </div>
-          <div className="flex items-center gap-3">
-            <span className="text-[12px] text-gray-400 font-medium">Step 2 of 2</span>
-            <div className="w-40 h-1.5 bg-gray-100 rounded-full overflow-hidden">
-              <div className="h-full rounded-full transition-all duration-500" style={{ width: '100%', background: '#0f1117' }} />
-            </div>
-          </div>
-        </div>
+        <OnboardingTop step={2} />
         <div className="flex flex-col flex-1 items-start gap-6 px-16 py-12 max-w-[640px] mx-auto w-full box-border">
-          {/* The account itself. The fields match the sign-in card's, and keep
-              whatever was typed there. Enter here is the same as "Get started". */}
-          <form id="signup-account" noValidate onSubmit={(e) => { e.preventDefault(); void doGetStarted(true) }}
-            className="flex flex-col gap-4 w-full pb-6 border-b border-gray-100">
+          {/* The fields match the sign-in card's, and keep whatever was typed
+              there. Enter in either one is the same as "Create account". */}
+          <form id="signup-account" noValidate onSubmit={(e) => { e.preventDefault(); void doCreateAccount() }}
+            className="flex flex-col gap-4 w-full">
             <div>
               <h1 className="text-[24px] font-bold text-gray-900 mb-2">Create your account</h1>
               <p className="text-[14px] text-gray-500 m-0">Use your work email. Your password needs at least {PASSWORD_MIN} characters.</p>
@@ -575,9 +577,33 @@ export default function Login() {
                 </button>
               </div>
             </div>
+            {error && (
+              <div role="alert" className="flex items-center gap-2.5 rounded-[10px] px-4 py-3" style={{ background: 'var(--critical-bg)', border: '1px solid var(--critical-line)' }}>
+                <AlertCircle size={15} color="var(--critical)" style={{ flexShrink: 0 }} />
+                <span className="text-[14px] font-medium" style={{ color: 'var(--critical)' }}>{error}</span>
+              </div>
+            )}
           </form>
+        </div>
+        <div className="flex justify-between items-center px-10 py-5 border-t border-gray-100 flex-shrink-0">
+          <button type="button" onClick={() => { setStep(1); setError(null) }} className={backBtnClass}><ArrowLeft size={14} />Back</button>
+          <button type="submit" form="signup-account" disabled={loading} className={primaryBtnClass} style={{ background: '#0f1117' }}>
+            {loading ? 'Creating account...' : 'Create account'}{!loading && <ArrowRight size={14} />}
+          </button>
+        </div>
+      </div>
+    )
+  }
+
+  // ── Step 3: starter agents (the account exists by now) ───────────────────
+
+  if (step === 3) {
+    return (
+      <div className="min-h-screen flex flex-col bg-white font-sans">
+        <OnboardingTop step={3} />
+        <div className="flex flex-col flex-1 items-start gap-6 px-16 py-12 max-w-[640px] mx-auto w-full box-border">
           <div>
-            <h2 className="text-[24px] font-bold text-gray-900 mb-2">What kind of agent are you working with?</h2>
+            <h1 className="text-[24px] font-bold text-gray-900 mb-2">What kind of agent are you working with?</h1>
             <p className="text-[14px] text-gray-500 m-0">We'll pre-load the right tools and risk model. You can always add more later.</p>
           </div>
           <div className="flex flex-col gap-2.5 w-full">
@@ -600,22 +626,16 @@ export default function Login() {
             })}
           </div>
         </div>
-        {error && (
-          <div className="mx-auto w-full max-w-[640px] px-16">
-            <div className="flex items-center gap-2.5 rounded-[10px] px-4 py-3 mb-2" style={{ background: 'var(--critical-bg)', border: '1px solid var(--critical-line)' }}>
-              <AlertCircle size={15} color="var(--critical)" style={{ flexShrink: 0 }} />
-              <span className="text-[14px] font-medium" style={{ color: 'var(--critical)' }}>{error}</span>
-            </div>
-          </div>
-        )}
+        {/* No Back here: the account was made on the step before. The empty
+            span keeps the buttons on the right, where they were. */}
         <div className="flex justify-between items-center px-10 py-5 border-t border-gray-100 flex-shrink-0">
-          <button type="button" onClick={() => setStep(1)} className={backBtnClass}><ArrowLeft size={14} />Back</button>
+          <span />
           <div className="flex items-center gap-2.5">
-            <button type="button" onClick={() => void doGetStarted(false)} disabled={loading}
+            <button type="button" onClick={() => navigate('/')} disabled={loading}
               className="text-[13px] font-medium text-gray-500 px-5 py-2.5 rounded-lg border border-gray-200 bg-transparent cursor-pointer hover:border-gray-900 hover:text-gray-900 transition-colors disabled:opacity-50 disabled:cursor-not-allowed">
               Skip for now
             </button>
-            <button type="submit" form="signup-account" disabled={loading} className={primaryBtnClass} style={{ background: '#0f1117' }}>
+            <button type="button" onClick={() => void doAddStarterAgents()} disabled={loading} className={primaryBtnClass} style={{ background: '#0f1117' }}>
               {loading ? 'Setting up...' : 'Get started'}{!loading && <ArrowRight size={14} />}
             </button>
           </div>
