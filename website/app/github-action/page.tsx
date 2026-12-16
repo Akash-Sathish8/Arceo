@@ -50,17 +50,17 @@ const STEPS = [
 const VERDICTS = [
   {
     name: "Fail",
-    tone: "border-critical-line bg-critical-bg text-critical",
+    dot: "bg-critical",
     body: "A critical chain, like reading customer data and then sending it out. Code that can run any command. Or a quarter of it Arceo can't read.",
   },
   {
     name: "Warn",
-    tone: "border-caution-line bg-caution-bg text-caution",
+    dot: "bg-amber-500",
     body: "A powerful agent Arceo fully understands. Flagged for review, not blocked.",
   },
   {
     name: "Pass",
-    tone: "border-safe-line bg-safe-bg text-safe",
+    dot: "bg-safe",
     body: "Nothing risky found in the agents that changed.",
   },
 ];
@@ -159,13 +159,14 @@ export default function GitHubActionPage() {
             <h2 id="verdicts-title" className="mt-3 max-w-[24ch] text-balance text-[28px] font-semibold leading-tight tracking-[-0.02em] text-ink sm:text-[36px]">
               It blocks what it can&apos;t vouch for.
             </h2>
-            <div className="mt-10 grid gap-4 md:grid-cols-3">
+            <div className="mt-10 grid gap-x-12 gap-y-8 md:grid-cols-3">
               {VERDICTS.map((v) => (
-                <div key={v.name} className="rounded-lg border bg-white p-5">
-                  <span className={`inline-flex h-6 items-center rounded-md border px-2 text-[12.5px] font-semibold ${v.tone}`}>
+                <div key={v.name}>
+                  <p className="flex items-center gap-2.5 text-[17px] font-semibold text-ink">
+                    <span aria-hidden className={`size-2 rounded-full ${v.dot}`} />
                     {v.name}
-                  </span>
-                  <p className="mt-3 text-[15px] leading-relaxed text-ink-2">{v.body}</p>
+                  </p>
+                  <p className="mt-2 text-[15px] leading-relaxed text-ink-2">{v.body}</p>
                 </div>
               ))}
             </div>
@@ -184,9 +185,9 @@ export default function GitHubActionPage() {
               </p>
               <CodeBlock code={OPTIONS_YAML} filename={WORKFLOW_PATH} className="mt-6" />
             </div>
-            <dl className="min-w-0 divide-y rounded-lg border bg-white">
+            <dl className="min-w-0 divide-y border-y">
               {OPTIONS.map((o) => (
-                <div key={o.name} className="grid gap-1 px-4 py-3.5 sm:grid-cols-[150px_minmax(0,1fr)] sm:gap-4 sm:px-5">
+                <div key={o.name} className="grid gap-1 py-3.5 sm:grid-cols-[150px_minmax(0,1fr)] sm:gap-4">
                   <dt>
                     <code className="font-mono text-[13.5px] font-medium text-ink">{o.name}</code>
                     <span className="mt-0.5 block break-all font-mono text-[12px] text-ink-3">{o.def}</span>
