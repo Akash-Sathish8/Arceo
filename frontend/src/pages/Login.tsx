@@ -5,6 +5,7 @@ import { Shield, ArrowRight, ArrowLeft, Check, Eye, EyeOff, AlertCircle } from '
 import { apiFetch, setToken, setUser } from '@/lib/api'
 import { toast } from '@/components/shared/Toast'
 import { emailOn } from '@/lib/teamApi'
+import { createAccount, PASSWORD_MIN, type PostJson } from '@/lib/signup'
 import type { User } from '@/lib/types'
 
 // ── Types ──────────────────────────────────────────────────────────────────
@@ -385,29 +386,21 @@ export default function Login() {
 
   const handleLoginSubmit = async (e: React.FormEvent) => { e.preventDefault(); await doLogin() }
 
-  const doGetStarted = async () => {
+  // "Get started" creates the account and adds the chosen starter agents;
+  // "Skip for now" creates the account without them. Neither ever signs in to
+  // the shared demo account (see lib/signup.ts).
+  const postJson: PostJson = (path, body) =>
+    apiFetch(path, { method: 'POST', body: JSON.stringify(body), skipLogoutOn401: true })
+
+  const doGetStarted = async (addStarterAgents: boolean) => {
     setLoading(true); setError(null)
-    const loginEmail    = email    || 'admin@actiongate.io'
-    const loginPassword = password || 'admin123'
-    if (email.trim() && password.trim()) {
-      try {
-        await apiFetch('/api/auth/signup', {
-          method: 'POST',
-          body: JSON.stringify({ email: email.trim(), password: password.trim(), name: email.split('@')[0] }),
-          skipLogoutOn401: true,
-        })
-      } catch { /* user may already exist */ }
-    }
     try {
-      const data = await apiFetch<LoginResponse>('/api/auth/login', {
-        method: 'POST',
-        body: JSON.stringify({ email: loginEmail, password: loginPassword }),
-        skipLogoutOn401: true,
-      })
+      const data = await createAccount<LoginResponse>(email, password, postJson)
       setToken(data.token); setUser(data.user)
-      markDemoSession(!email.trim())
+      markDemoSession(false)
+      const starters = addStarterAgents ? selectedTypes.filter((id) => id !== 'custom' && AGENT_TYPE_TEMPLATES[id]) : []
       let created = 0
-      for (const typeId of selectedTypes.filter((id) => id !== 'custom' && AGENT_TYPE_TEMPLATES[id])) {
+      for (const typeId of starters) {
         const tmpl = AGENT_TYPE_TEMPLATES[typeId]
         try {
           await apiFetch('/api/authority/agents', {
@@ -417,14 +410,14 @@ export default function Login() {
           created++
         } catch { /* non-fatal — surfaced in aggregate below */ }
       }
-      const wanted = selectedTypes.filter((id) => id !== 'custom' && AGENT_TYPE_TEMPLATES[id]).length
+      const wanted = starters.length
       if (wanted > 0 && created < wanted) {
         toast(`Signed in, but ${wanted - created} of ${wanted} starter agents couldn't be created`, 'error')
       }
       navigate('/')
     } catch (err) {
-      setError(err instanceof Error && !/log in again|expired/i.test(err.message)
-        ? err.message : 'Invalid email or password')
+      // createAccount's messages already say what went wrong in plain words.
+      setError(err instanceof Error ? err.message : 'Something went wrong. Please try again.')
     }
     setLoading(false)
   }
@@ -556,8 +549,35 @@ export default function Login() {
           </div>
         </div>
         <div className="flex flex-col flex-1 items-start gap-6 px-16 py-12 max-w-[640px] mx-auto w-full box-border">
+          {/* The account itself. The fields match the sign-in card's, and keep
+              whatever was typed there. Enter here is the same as "Get started". */}
+          <form id="signup-account" noValidate onSubmit={(e) => { e.preventDefault(); void doGetStarted(true) }}
+            className="flex flex-col gap-4 w-full pb-6 border-b border-gray-100">
+            <div>
+              <h1 className="text-[24px] font-bold text-gray-900 mb-2">Create your account</h1>
+              <p className="text-[14px] text-gray-500 m-0">Use your work email. Your password needs at least {PASSWORD_MIN} characters.</p>
+            </div>
+            <div className="flex flex-col gap-[7px]">
+              <label htmlFor="signup-email" className="text-[14px] font-semibold text-gray-700">Email</label>
+              <input id="signup-email" type="email" inputMode="email" autoComplete="email" placeholder="you@example.com"
+                value={email} onChange={(e) => setEmail(e.target.value)}
+                className="w-full h-12 px-4 text-[15px] text-gray-900 bg-white border border-gray-200 rounded-[10px] box-border outline-none transition-colors focus:border-gray-900" />
+            </div>
+            <div className="flex flex-col gap-[7px]">
+              <label htmlFor="signup-password" className="text-[14px] font-semibold text-gray-700">Password</label>
+              <div className="relative">
+                <input id="signup-password" type={showPassword ? 'text' : 'password'} autoComplete="new-password"
+                  value={password} onChange={(e) => setPassword(e.target.value)}
+                  className="w-full h-12 pl-4 pr-11 text-[15px] text-gray-900 bg-white border border-gray-200 rounded-[10px] box-border outline-none transition-colors focus:border-gray-900" />
+                <button type="button" onClick={() => setShowPassword((s) => !s)} aria-label={showPassword ? 'Hide password' : 'Show password'}
+                  className="absolute right-3 top-1/2 -translate-y-1/2 flex items-center p-1 bg-transparent border-none cursor-pointer text-gray-400">
+                  {showPassword ? <EyeOff size={17} /> : <Eye size={17} />}
+                </button>
+              </div>
+            </div>
+          </form>
           <div>
-            <h1 className="text-[24px] font-bold text-gray-900 mb-2">What kind of agent are you working with?</h1>
+            <h2 className="text-[24px] font-bold text-gray-900 mb-2">What kind of agent are you working with?</h2>
             <p className="text-[14px] text-gray-500 m-0">We'll pre-load the right tools and risk model. You can always add more later.</p>
           </div>
           <div className="flex flex-col gap-2.5 w-full">
@@ -591,11 +611,11 @@ export default function Login() {
         <div className="flex justify-between items-center px-10 py-5 border-t border-gray-100 flex-shrink-0">
           <button type="button" onClick={() => setStep(1)} className={backBtnClass}><ArrowLeft size={14} />Back</button>
           <div className="flex items-center gap-2.5">
-            <button type="button" onClick={doLogin} disabled={loading}
+            <button type="button" onClick={() => void doGetStarted(false)} disabled={loading}
               className="text-[13px] font-medium text-gray-500 px-5 py-2.5 rounded-lg border border-gray-200 bg-transparent cursor-pointer hover:border-gray-900 hover:text-gray-900 transition-colors disabled:opacity-50 disabled:cursor-not-allowed">
               Skip for now
             </button>
-            <button type="button" onClick={doGetStarted} disabled={loading} className={primaryBtnClass} style={{ background: '#0f1117' }}>
+            <button type="submit" form="signup-account" disabled={loading} className={primaryBtnClass} style={{ background: '#0f1117' }}>
               {loading ? 'Setting up...' : 'Get started'}{!loading && <ArrowRight size={14} />}
             </button>
           </div>
