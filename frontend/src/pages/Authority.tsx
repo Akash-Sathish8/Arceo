@@ -1053,13 +1053,13 @@ export default function Authority() {
                 <div>{'      '}- uses: actions/checkout@v4</div>
                 <div>{'        '}with:</div>
                 <div>{'          '}fetch-depth: 0</div>
-                <div>{'      '}- uses: Akash-Sathish8/Arceo/.github/actions/scan@v1</div>
+                <div>{'      '}- uses: zeidanreza/arceo-scan-action@v1</div>
                 <div>{'        '}with:</div>
                 <div>{'          '}api-key: <span className="text-amber-300">${'${{ secrets.ARCEO_API_KEY }}'}</span></div>
                 <div>{'          '}threshold: <span className="text-amber-300">60</span></div>
               </div>
               <div className="flex flex-wrap gap-2">
-                <Button size="sm" variant="secondary" onClick={() => { navigator.clipboard.writeText(`name: Arceo Agent Security\n\non:\n  push:\n  pull_request:\n\npermissions:\n  contents: read\n  pull-requests: write\n\njobs:\n  scan:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n        with:\n          fetch-depth: 0\n      - uses: Akash-Sathish8/Arceo/.github/actions/scan@v1\n        with:\n          api-key: \${{ secrets.ARCEO_API_KEY }}\n          threshold: 60\n`); toast('Workflow YAML copied') }}>
+                <Button size="sm" variant="secondary" onClick={() => { navigator.clipboard.writeText(`name: Arceo Agent Security\n\non:\n  push:\n  pull_request:\n\npermissions:\n  contents: read\n  pull-requests: write\n\njobs:\n  scan:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n        with:\n          fetch-depth: 0\n      - uses: zeidanreza/arceo-scan-action@v1\n        with:\n          api-key: \${{ secrets.ARCEO_API_KEY }}\n          threshold: 60\n`); toast('Workflow YAML copied') }}>
                   Copy YAML
                 </Button>
                 <a href="https://arceoai.app/github-action" target="_blank" rel="noopener noreferrer" className="inline-flex items-center px-3 py-1.5 text-xs font-medium text-gray-700 bg-white border border-gray-200 rounded-md hover:bg-gray-50">

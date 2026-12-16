@@ -1,17 +1,16 @@
-/* The free GitHub Action, as the website shows it. One place for the ref and
-   the workflow file, so the page, its copy button and the source link agree.
+/* The free GitHub Action, as the website shows it. One place for the repo, the
+   ref and the workflow file, so the page, its copy button and the source link
+   agree. The app's setup walkthrough has its own copy in
+   frontend/src/lib/githubAction.ts; a frontend test keeps the two identical.
 
-   The action lives in this repo at .github/actions/scan (action.yml + run.py).
-   ACTION_REF must be a tag that exists on GitHub: `v1` is cut from the
-   production branch once the free scan is deployed. Move the tag (or add v2)
-   when the action changes in a way users should get. */
+   The action lives in its own repo (moved there 2026-12-16 from
+   Akash-Sathish8/Arceo/.github/actions/scan, which now forwards). Move the v1
+   tag there, or add v2, when the action changes in a way users should get. */
 
-export const ACTION_REPO = "Akash-Sathish8/Arceo";
+export const ACTION_REPO = "zeidanreza/arceo-scan-action";
 export const ACTION_REF = "v1";
-export const ACTION_USES = `${ACTION_REPO}/.github/actions/scan@${ACTION_REF}`;
-// The source link reads the production branch, not the tag: a link to a tag
-// that hasn't been cut yet is a GitHub 404 (it was, on 2026-12-16).
-export const ACTION_SOURCE_URL = `https://github.com/${ACTION_REPO}/tree/carolinaDemo/.github/actions/scan`;
+export const ACTION_USES = `${ACTION_REPO}@${ACTION_REF}`;
+export const ACTION_SOURCE_URL = `https://github.com/${ACTION_REPO}`;
 
 export const WORKFLOW_PATH = ".github/workflows/arceo.yml";
 

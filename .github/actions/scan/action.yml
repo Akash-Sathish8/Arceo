@@ -1,25 +1,27 @@
-name: 'Arceo Agent Security Scan'
-description: 'Scan AI agent code for blast radius and dangerous action chains on every pull request. Free, no API key needed.'
+# Moved: the action now lives at https://github.com/zeidanreza/arceo-scan-action
+# (use `zeidanreza/arceo-scan-action@v1`). This path stays as a forwarder so
+# workflows on the old path, and this repo's own agent-security.yml, keep
+# working. Workflows pinned to `Akash-Sathish8/Arceo/.github/actions/scan@v1`
+# keep running the copy at this repo's v1 tag (60230c6), which is unchanged.
+name: 'Arceo Agent Security Scan (moved)'
+description: 'Moved to zeidanreza/arceo-scan-action. This path forwards there.'
 author: 'Arceo'
-branding:
-  icon: 'shield'
-  color: 'purple'
 
 inputs:
   api-key:
-    description: 'Optional. An Arceo API key, for an Arceo workspace or a self-hosted server. Leave it out for the free scan, which needs `id-token: write` in the workflow permissions.'
+    description: 'Optional. An Arceo API key. Leave it out for the free scan (needs `id-token: write`).'
     required: false
     default: ''
   api-url:
-    description: 'Arceo server URL. Defaults to hosted Arceo; set it only for a self-hosted server.'
+    description: 'Arceo server URL. Defaults to hosted Arceo.'
     required: false
     default: 'https://app.arceoai.app'
   threshold:
-    description: 'Fail build if max blast radius exceeds this (0-100)'
+    description: 'Blast radius to flag (0-100). Warnings start 20 below it.'
     required: false
     default: '60'
   comment-mode:
-    description: 'pr-comment | none — whether to post the report as a PR comment'
+    description: 'pr-comment | none'
     required: false
     default: 'pr-comment'
   paths:
@@ -27,7 +29,7 @@ inputs:
     required: false
     default: '.py,.ts,.tsx,.js,.jsx,.mjs'
   max-files:
-    description: 'Maximum files to scan per run (cost guardrail)'
+    description: 'Maximum files to scan per run'
     required: false
     default: '25'
   github-token:
@@ -38,24 +40,12 @@ inputs:
 runs:
   using: 'composite'
   steps:
-    - name: Set up Python
-      uses: actions/setup-python@f677139bbe7f9c59b41e40162b753c062f5d49a3  # v5.2.0
+    - uses: zeidanreza/arceo-scan-action@v1
       with:
-        python-version: '3.11'
-
-    # MED-018: there is deliberately no dependency-install step. run.py uses only
-    # the standard library, so nothing is fetched from PyPI inside the customer's
-    # CI — where their ARCEO_API_KEY and a GITHUB_TOKEN are both in scope. The
-    # previous `pip install --quiet httpx` was unpinned and unhashed, i.e. it ran
-    # whatever the index served at that moment, in someone else's pipeline.
-    - name: Run Arceo scan
-      shell: bash
-      env:
-        ARCEO_API_KEY: ${{ inputs.api-key }}
-        ARCEO_API_URL: ${{ inputs.api-url }}
-        ARCEO_THRESHOLD: ${{ inputs.threshold }}
-        ARCEO_COMMENT_MODE: ${{ inputs.comment-mode }}
-        ARCEO_PATHS: ${{ inputs.paths }}
-        ARCEO_MAX_FILES: ${{ inputs.max-files }}
-        GITHUB_TOKEN: ${{ inputs.github-token }}
-      run: python ${{ github.action_path }}/run.py
+        api-key: ${{ inputs.api-key }}
+        api-url: ${{ inputs.api-url }}
+        threshold: ${{ inputs.threshold }}
+        comment-mode: ${{ inputs.comment-mode }}
+        paths: ${{ inputs.paths }}
+        max-files: ${{ inputs.max-files }}
+        github-token: ${{ inputs.github-token }}

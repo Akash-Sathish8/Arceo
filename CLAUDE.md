@@ -402,7 +402,7 @@ Customers add `.github/actions/scan` to scan agent code on every push/PR.
 - `.github/actions/scan/run.py` — runtime. Detects changed agent files, POSTs to `/api/scan`, posts PR comment + step summary, exits non-zero on `fail`
 - `.github/workflows/agent-security.yml` — dogfood workflow
 
-Backend contract — `POST /api/scan` documented above (verdict logic there). **Free mode:** with no `api-key`, the action asks GitHub for an OIDC token (needs `id-token: write`) with the Arceo URL as audience and sends it as `X-GitHub-OIDC`; `api-url` defaults to `https://app.arceoai.app`. Users pin `@v1`, a tag that must point at a commit containing this code. **No DB writes** — pure read-side. Helper: `_score_in_memory(file_path, content, anthropic_client)`.
+Backend contract — `POST /api/scan` documented above (verdict logic there). **Free mode:** with no `api-key`, the action asks GitHub for an OIDC token (needs `id-token: write`) with the Arceo URL as audience and sends it as `X-GitHub-OIDC`; `api-url` defaults to `https://app.arceoai.app`. The action's code lives in its own repo, **`zeidanreza/arceo-scan-action`** (users pin `@v1` there; client tests in its `tests/`). `.github/actions/scan` here only forwards to it. **No DB writes** — pure read-side. Helper: `_score_in_memory(file_path, content, anthropic_client)`.
 
 ---
 
