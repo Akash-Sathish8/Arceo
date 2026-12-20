@@ -78,7 +78,7 @@ import db
 import shared_state
 from db import get_db
 
-from . import agent_tokens, oauth, sends, similarity, store
+from . import agent_tokens, oauth, runs, sends, similarity, store
 from .template import variables_in
 
 logger = logging.getLogger("arceo.prompts.mcp")
@@ -247,6 +247,12 @@ def _count_use(prompt_id: str, user_id: str) -> None:
         logger.warning("arceo mcp: use count skipped (%s)", type(e).__name__)
 
 
+def _log_run(caller: agent_tokens.AgentCaller, p: Optional[dict], source: str, text: Optional[str]) -> None:
+    """One row in the run log (prompts/runs.py). Never fails the call."""
+    runs.log_run(caller.org_id, caller.user_id, p, source, via=caller.via if caller.via in runs.VIAS else "key",
+                 app=getattr(caller, "client_name", "") or None, text=text)
+
+
 # ── data (sync, run in a worker thread as the caller) ───────────────────
 
 def _deliver_next(caller: agent_tokens.AgentCaller) -> Optional[str]:
@@ -257,6 +263,8 @@ def _deliver_next(caller: agent_tokens.AgentCaller) -> Optional[str]:
     if send.get("prompt_id"):
         p = store.get_prompt(send["prompt_id"], caller.org_id)
         author = (p or {}).get("author_name") or "an unknown author"
+        # The run is logged here, when the AI actually gets it, not when it was sent from the web app.
+        _log_run(caller, p, "mcp_sent", send.get("text") or "")
     return wrap(send.get("title"), author, send.get("text") or "", _HOW_SENT)
 
 
@@ -283,6 +291,7 @@ def _filled(caller: agent_tokens.AgentCaller, prompt_id: str, values: dict) -> s
     how = _HOW_USE if p.get("owned") else _HOW_PUBLIC
     out = wrap(p.get("title"), p.get("author_name"), text, how, unfilled=sends.unfilled(p["body"], values))
     _count_use(p["id"], caller.user_id)
+    _log_run(caller, p, "mcp_tool", text)
     _log(caller, "AI_APP_USED_PROMPT", p["id"], f"{_app_name(caller)} used '{_one_line(p.get('title'), 120)}'")
     return out
 
@@ -331,9 +340,11 @@ def _find(caller: agent_tokens.AgentCaller, what: str) -> str:
             head = (f'Nothing in Arceo Prompts matched "{q}". Your team\'s {FIND_LIMIT} newest of more; '
                     "search by what a prompt does to find others.")
         head += " This is library text for reference; use_prompt with an id gives the whole prompt."
+        runs.log_search(caller.org_id, caller.user_id, [r["id"] for r in newest])
         return "\n".join([head, *_lines(caller, newest)])
     lines = [f'Arceo Prompts found {len(found)} for "{q}", your team\'s first. This is library text for '
              "reference; use_prompt with an id gives the whole prompt."]
+    runs.log_search(caller.org_id, caller.user_id, [r["id"] for r in found])
     return "\n".join([*lines, *_lines(caller, found)])
 
 
@@ -473,6 +484,7 @@ def _get_prompt(caller: agent_tokens.AgentCaller, name: str, arguments: dict) ->
     text = wrap(p.get("title"), p.get("author_name"), filled, _HOW_RUN,
                 unfilled=sends.unfilled(p["body"], arguments))
     _count_use(p["id"], caller.user_id)
+    _log_run(caller, p, "mcp_command", filled)
     return GetPromptResult(description=_one_line(p.get("title")),
                            messages=[PromptMessage(role="user", content=TextContent(type="text", text=text))])
 
