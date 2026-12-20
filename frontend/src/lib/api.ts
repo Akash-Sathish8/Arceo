@@ -53,10 +53,24 @@ export function isLoggedIn(): boolean {
   return !!authToken;
 }
 
-export function logout(): void {
+/** A 401: the saved session is missing, expired or revoked. Same message as
+ *  before; the type lets a page that set skipLogoutOn401 tell it apart. */
+export class SessionExpiredError extends Error {
+  constructor() {
+    super("Your session expired. Please log in again.");
+    this.name = "SessionExpiredError";
+  }
+}
+
+/** Forget the saved session without leaving the page. */
+export function clearSession(): void {
   setToken(null);
   localStorage.removeItem("arceo_user");
   localStorage.removeItem("arceo_demo_session");
+}
+
+export function logout(): void {
+  clearSession();
   // A prompts workspace signs back in on the prompts sign-in page.
   let prompts = false;
   try { prompts = localStorage.getItem("arceo.workspace") === "prompts"; } catch { /* ignore */ }
@@ -111,7 +125,7 @@ export async function apiFetch<T>(
     if (!skipLogoutOn401) {
       logout();
     }
-    throw new Error("Your session expired. Please log in again.");
+    throw new SessionExpiredError();
   }
 
   if (!res.ok) {

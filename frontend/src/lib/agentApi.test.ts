@@ -6,7 +6,7 @@ const base = vi.hoisted(() => ({ value: "" }))
 const fetchMock = vi.hoisted(() => vi.fn())
 vi.mock("@/lib/api", () => ({ apiBase: () => base.value, apiFetch: fetchMock }))
 
-import { listAgentTokens, listSends, mcpUrl, sendToAgent, testOutcome, waitingSends, type PromptSend } from "./agentApi"
+import { decideSignIn, getSignInRequest, listAgentTokens, listSends, mcpUrl, sendToAgent, testOutcome, waitingSends, type PromptSend } from "./agentApi"
 
 afterEach(() => { base.value = ""; fetchMock.mockReset(); vi.unstubAllGlobals() })
 
@@ -60,5 +60,18 @@ describe("the Connect page's test", () => {
   it("keeps waiting while nothing it watches was picked up", () => {
     const list = [send("t"), send("old"), send("other", { delivered_at: "x" })]
     expect(testOutcome(list, "t", ["old"])).toBe("waiting")
+  })
+})
+
+describe("the Allow page's calls", () => {
+  // A dead session must reach the Allow page as an error it can act on (sign in,
+  // then come back), not apiFetch's sign-out-and-redirect, which forgets the page.
+  it("skip apiFetch's sign-out on a 401", async () => {
+    fetchMock.mockResolvedValue({})
+    await getSignInRequest("req/1")
+    expect(fetchMock).toHaveBeenLastCalledWith("/api/oauth/requests/req%2F1", { skipLogoutOn401: true })
+    await decideSignIn("req/1", true)
+    expect(fetchMock).toHaveBeenLastCalledWith("/api/oauth/requests/req%2F1/decision",
+      { method: "POST", body: JSON.stringify({ allow: true }), skipLogoutOn401: true })
   })
 })
