@@ -1,17 +1,18 @@
 /**
  * "Allow this AI app": the one page of Sign in with Arceo a person sees
  * (backend prompts/oauth.py). An AI app such as Claude sends the browser here
- * as /connect/allow?request=<id>. Not signed in: sign in first, then come back.
+ * as /connect/allow?request=<id>. Not signed in, or the saved session has
+ * expired: sign in (or create an account) first, then come back here.
  * Signed in: the app's name and the website it returns to, then Allow or Cancel.
  * Either answer sends the browser back to the app.
  */
 
-import { useEffect, useState } from "react"
+import { useCallback, useEffect, useState } from "react"
 import { useNavigate, useSearchParams } from "react-router-dom"
 import { AlertCircle, Check, ScrollText } from "lucide-react"
 import LogoMark, { ArceoWordmark } from "@/components/shared/LogoMark"
 import { Button } from "@/components/ui/Button"
-import { getUser, isLoggedIn } from "@/lib/api"
+import { SessionExpiredError, clearSession, getUser, isLoggedIn } from "@/lib/api"
 import { decideSignIn, getSignInRequest, type SignInRequest } from "@/lib/agentApi"
 import { rememberAfterLogin } from "@/lib/afterLogin"
 
@@ -24,15 +25,22 @@ export default function ConnectAllow() {
   const [busy, setBusy] = useState<"allow" | "cancel" | null>(null)
   const [leaving, setLeaving] = useState(false)
 
-  useEffect(() => {
-    if (!isLoggedIn()) {
-      rememberAfterLogin(`/connect/allow?request=${id}`)
-      navigate("/login?for=prompts&mode=signin", { replace: true })
-      return
-    }
-    if (!id) { setError("Broken link. Start again from your AI app."); return }
-    getSignInRequest(id).then(setReq).catch((e: Error) => setError(e.message))
+  // Remember this page, drop any dead session, sign in. PromptsAuth sends the
+  // browser back here after sign-in or sign-up (takeAfterLogin).
+  const signInFirst = useCallback(() => {
+    rememberAfterLogin(`/connect/allow?request=${id}`)
+    clearSession()
+    navigate("/login?for=prompts&mode=signin", { replace: true })
   }, [id, navigate])
+
+  useEffect(() => {
+    if (!isLoggedIn()) { signInFirst(); return }
+    if (!id) { setError("Broken link. Start again from your AI app."); return }
+    getSignInRequest(id).then(setReq).catch((e: Error) => {
+      if (e instanceof SessionExpiredError) signInFirst()
+      else setError(e.message)
+    })
+  }, [id, signInFirst])
 
   async function answer(allow: boolean) {
     setBusy(allow ? "allow" : "cancel")
@@ -41,6 +49,7 @@ export default function ConnectAllow() {
       setLeaving(true)
       window.location.assign(redirect)
     } catch (e) {
+      if (e instanceof SessionExpiredError) { signInFirst(); return }
       setError((e as Error).message)
       setBusy(null)
     }

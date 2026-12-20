@@ -117,12 +117,14 @@ export const disconnect = (id: string): Promise<void> =>
 
 export interface SignInRequest { app: string; returns_to: string }
 
+// The Allow page handles a dead session itself (sign in, then come back to it),
+// so these two skip apiFetch's sign-out-and-redirect and throw SessionExpiredError.
 export const getSignInRequest = (id: string): Promise<SignInRequest> =>
-  apiFetch<SignInRequest>(`/api/oauth/requests/${encodeURIComponent(id)}`)
+  apiFetch<SignInRequest>(`/api/oauth/requests/${encodeURIComponent(id)}`, { skipLogoutOn401: true })
 
 export const decideSignIn = (id: string, allow: boolean): Promise<{ redirect: string }> =>
   apiFetch<{ redirect: string }>(`/api/oauth/requests/${encodeURIComponent(id)}/decision`, {
-    method: "POST", body: JSON.stringify({ allow }),
+    method: "POST", body: JSON.stringify({ allow }), skipLogoutOn401: true,
   })
 
 // One shared, short-lived answer to "does this person have a live AI-app
