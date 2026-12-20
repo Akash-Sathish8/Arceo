@@ -161,7 +161,7 @@ export default function SendButton({ promptId, title, compact = false, signedIn:
     setBusy(true)
     try {
       await sendToAgent(p.id, {})
-      void recordUse(p.id, signedIn)
+      // No recordUse here: the server counts the send, and logs the run when the AI picks it up.
       toast(`Sent. Now say: ${CONNECTED_SAY}`)
     } catch (e) {
       toast(`Couldn't send it to your agent. ${e instanceof Error ? e.message : "Try again."}`, "error")

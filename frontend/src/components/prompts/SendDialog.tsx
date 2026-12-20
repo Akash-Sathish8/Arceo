@@ -204,7 +204,7 @@ export default function SendDialog({ prompt, signedIn, onClose, initialValues, s
     try {
       await sendToAgent(prompt.id, Object.fromEntries(names.map((n) => [n, values[n]?.trim() ? values[n] : blankPlaceholder(n)])))
       rememberTarget(CONNECTED_TARGET.id)
-      count()
+      // No count() here: the server counts the send, and logs the run when the AI picks it up.
       setConfirm(null)
       setDone({ target: CONNECTED_TARGET, result: null })
       onSent?.(CONNECTED_TARGET, null)

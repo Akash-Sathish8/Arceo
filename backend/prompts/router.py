@@ -20,7 +20,7 @@ from analysis.spend_forecast import load_defaults, price_call
 from auth import get_current_user
 from db import get_db
 
-from . import agent_try, ai_check, qa, similarity, store
+from . import agent_try, ai_check, qa, runs, similarity, store
 from .cost import default_models, score_cost
 from .danger import score_danger
 from .fixer import fix_prompt
@@ -619,12 +619,14 @@ async def agent_try_run(prompt_id: str, req: AgentTryRequest, user: dict = Depen
 @router.post("/{prompt_id}/use")
 def use_prompt(prompt_id: str, user: dict = Depends(get_current_user)):
     """Count one use (filled in, then copied or opened in a chat app). The filled
-    values never reach the server; only the count does."""
+    values never reach the server; only the count does. Each call is also one
+    run in the run log (no fingerprint: there are no values to make one from)."""
     p = store.get_prompt(prompt_id, _org(user))
     if not p:
         raise HTTPException(status_code=404, detail="Prompt not found")
     if shared_state.should_fire_once(f"prompt-use:{prompt_id}:{user.get('sub')}", 600):
         store.increment_use(prompt_id)
+    runs.log_run(_org(user), user.get("sub"), p, "web", via="web")
     return {"ok": True}
 
 
